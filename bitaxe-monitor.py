@@ -21,7 +21,7 @@ INFO_KEYS = (
     "hashRate", "hashRate_1m", "hashRate_10m", "hashRate_1h", "expectedHashrate", "errorPercentage",
     "temp", "vrTemp", "power", "voltage", "current", "nominalVoltage", "fanspeed", "fanrpm",
     "sharesAccepted", "sharesRejected", "bestDiff", "bestSessionDiff", "uptimeSeconds", "wifiRSSI",
-    "stratumURL", "stratumPort", "stratumUser", "isUsingFallbackStratum", "poolDifficulty", "overheat_mode",
+    "stratumURL", "stratumPort", "stratumUser", "fallbackStratumUser", "isUsingFallbackStratum", "poolDifficulty", "overheat_mode",
     "stratumProtocol", "responseTime", "blockFound", "blockHeight", "networkDifficulty", "coinbaseOutputs",
 )
 
@@ -226,7 +226,13 @@ def fetch_pool_stats(kind, host, addr):
     try:
         if kind == "public-pool":
             d = get_json("https://public-pool.io:40557/api/client/" + addr)
-            return {"best": d.get("bestDifficulty"), "workers": d.get("workersCount")}
+            rates = []
+            ws = d.get("workers")
+            if isinstance(ws, list):
+                for w in ws:
+                    if isinstance(w, dict):
+                        rates.append({"name": str(w.get("name") or ""), "rate": num(w, "hashRate")})
+            return {"best": d.get("bestDifficulty"), "workers": d.get("workersCount"), "rates": rates}
         if kind == "ckpool":
             d = get_json("https://%s/users/%s" % (host, addr))
             best = d.get("bestever", d.get("bestshare"))
@@ -272,6 +278,8 @@ class Monitor:
         self.offline = args.offline
         self.network = {}
         self.pool_stats = {}
+        self.pool_checks = {}
+        self.pool_bad = {}
         self.scan_state = {"scanning": False, "found": 0, "done": 0, "total": 0, "last": None, "subnet": None}
         self.db = sqlite3.connect(args.db, check_same_thread=False)
         for stmt in SCHEMA:
@@ -342,6 +350,60 @@ class Monitor:
             self.db.execute("INSERT OR REPLACE INTO kv VALUES (?, ?)", (k, str(v)))
             self.db.commit()
 
+    def wallet_setting(self):
+        return (self.kv_get("wallet") or "").strip()
+
+    def user_address(self, user):
+        first = str(user or "").strip().partition(".")[0]
+        return first if ADDRESS_RE.match(first) else None
+
+    def expected_wallet(self):
+        saved = self.wallet_setting()
+        if saved:
+            return saved, False
+        counts = {}
+        with self.lock:
+            for m in self.miners.values():
+                if m["online"] and m["info"]:
+                    a = self.user_address(m["info"].get("stratumUser"))
+                    if a:
+                        counts[a] = counts.get(a, 0) + 1
+        if not counts:
+            return "", True
+        best = max(counts.values())
+        top = [a for a, n in counts.items() if n == best]
+        if len(top) != 1:
+            return "", True
+        return top[0], True
+
+    def wallet_mismatch(self, info, expected):
+        out = []
+        if not expected or not info:
+            return out
+        for slot, key in (("main", "stratumUser"), ("fallback", "fallbackStratumUser")):
+            user = str(info.get(key) or "").strip()
+            if not user:
+                continue
+            a = self.user_address(user)
+            if slot == "fallback" and not a:
+                continue
+            got = a or user.partition(".")[0]
+            if got != expected:
+                out.append({"slot": slot, "address": got})
+        return out
+
+    def track_wallet(self, h, info, ts, expected):
+        mm = self.wallet_mismatch(info, expected)
+        sig = ";".join("%s=%s" % (x["slot"], x["address"]) for x in mm)
+        prev = self.kv_get("walletmm:" + h) or ""
+        if sig == prev:
+            return
+        self.kv_set("walletmm:" + h, sig)
+        if mm:
+            self.add_event(ts, h, "wallet", "; ".join("%s pool pays %s, expected %s" % (x["slot"], x["address"], expected) for x in mm))
+        elif prev:
+            self.add_event(ts, h, "wallet", "payout address matches again")
+
     def add_event(self, ts, ip, kind, detail):
         with self.dblock:
             self.db.execute("INSERT INTO events VALUES (?, ?, ?, ?)", (ts, ip, kind, detail))
@@ -391,7 +453,58 @@ class Monitor:
                 if data is not None:
                     with self.lock:
                         self.pool_stats[host + "|" + addr] = dict(data, ts=int(time.time()))
+            try:
+                self.check_pool_rates()
+            except Exception as e:
+                print("pool check error: %s" % e, file=sys.stderr)
             self.stop.wait(120 if targets else 3)
+
+    def check_pool_rates(self):
+        now = int(time.time())
+        with self.lock:
+            items = [(h, dict(m["info"]), m["online"]) for h, m in self.miners.items() if m["info"]]
+            stats = dict(self.pool_stats)
+        out = {}
+        for h, info, online in items:
+            c = classify_pool(info)
+            res = {"status": "na", "alert": False}
+            st = stats.get("%s|%s" % (c["host"], c["address"])) if c["address"] else None
+            rates = (st or {}).get("rates") or []
+            mine = None
+            for k in ("hashRate_10m", "hashRate_1h", "hashRate"):
+                v = num(info, k)
+                if v:
+                    mine = v * 1e9
+                    break
+            up = num(info, "uptimeSeconds") or 0
+            if online and st and c["stats_kind"] == "public-pool" and c["worker"] and rates and mine and now - st["ts"] < 600 and up > 1800:
+                match = [r["rate"] for r in rates if r["name"] == c["worker"] and r["rate"]]
+                if match:
+                    pr = max(match)
+                    ratio = pr / mine
+                    res = {"status": "ok", "pool": pr, "miner": mine, "ratio": ratio, "alert": False}
+                    if ratio < 0.7:
+                        res["status"] = "low"
+                    if ratio < 0.00001 or ratio > 1000:
+                        res = {"status": "na", "alert": False}
+                else:
+                    res = {"status": "missing", "miner": mine, "alert": False}
+            bad = self.pool_bad.get(h, 0) + 1 if res["status"] in ("low", "missing") else 0
+            self.pool_bad[h] = bad
+            res["alert"] = bad >= 5
+            out[h] = res
+            was = self.kv_get("poolchk:" + h) == "1"
+            if res["alert"] and not was:
+                self.kv_set("poolchk:" + h, "1")
+                if res["status"] == "missing":
+                    self.add_event(now, h, "pool", "pool does not list worker %s" % c["worker"])
+                else:
+                    self.add_event(now, h, "pool", "pool sees %.0f%% of the hashrate the miner reports" % (res["ratio"] * 100))
+            elif was and not res["alert"] and res["status"] in ("ok", "na"):
+                self.kv_set("poolchk:" + h, "0")
+                self.add_event(now, h, "pool", "pool hashrate matches the miner again")
+        with self.lock:
+            self.pool_checks = out
 
     def poll_loop(self):
         last_prune = 0
@@ -437,6 +550,12 @@ class Monitor:
                 self.track_block(h, d, ts)
             except Exception as e:
                 print("block tracking error: %s" % e, file=sys.stderr)
+        try:
+            expected, _ = self.expected_wallet()
+            for h, d in fresh:
+                self.track_wallet(h, d, ts, expected)
+        except Exception as e:
+            print("wallet tracking error: %s" % e, file=sys.stderr)
         if rows:
             with self.dblock:
                 self.db.executemany("INSERT INTO samples VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
@@ -458,8 +577,11 @@ class Monitor:
             network = dict(self.network)
             stats = dict(self.pool_stats)
         groups = {}
+        expected, auto = self.expected_wallet()
         for m in miners:
             info = m["info"]
+            m["wallet_mismatch"] = self.wallet_mismatch(info, expected) if m["online"] else []
+            m["pool_check"] = self.pool_checks.get(m["ip"])
             if info:
                 c = classify_pool(info)
                 m["pool"] = c
@@ -486,6 +608,7 @@ class Monitor:
         events = [{"ts": e[0], "ip": e[1], "kind": e[2], "detail": e[3]} for e in ev]
         return {"now": int(time.time()), "interval": self.interval, "scan": scan, "miners": miners,
                 "network": network, "pools": list(groups.values()), "events": events, "offline": self.offline,
+                "wallet": {"saved": self.wallet_setting(), "expected": expected, "auto": auto},
                 "tuning": self.tuner.tuning_ips() if getattr(self, "tuner", None) else []}
 
     def history(self, rng):
@@ -907,6 +1030,13 @@ def make_handler(mon, page):
             elif u.path == "/api/tuner/download":
                 err = mon.tuner.download()
                 self.js({"ok": err is None, "error": err}, 200 if err is None else 400)
+            elif u.path == "/api/wallet":
+                a = str(b.get("address", "")).strip()
+                if a and not (ADDRESS_RE.match(a) and SAFE_ADDR_RE.match(a)):
+                    self.js({"ok": False, "error": "that does not look like a Bitcoin address"}, 400)
+                    return
+                mon.kv_set("wallet", a)
+                self.js({"ok": True})
             elif u.path == "/api/ack":
                 self.js({"ok": mon.ack_block(str(b.get("host", "")))})
             elif u.path == "/api/remove":
@@ -943,10 +1073,16 @@ def main():
     p.add_argument("--db", default="bitaxe-monitor.db", help="history database file")
     p.add_argument("--hosts-file", default="bitaxe-monitor-hosts.json", help="saved miner list")
     p.add_argument("--max-days", type=int, default=30, help="days of history to keep (default 30)")
+    p.add_argument("--address", help="your payout address, alerts when a miner uses a different one (also saved in Settings)")
     args = p.parse_args()
 
     page = INDEX_HTML
     mon = Monitor(args)
+    if args.address:
+        if ADDRESS_RE.match(args.address) and SAFE_ADDR_RE.match(args.address):
+            mon.kv_set("wallet", args.address)
+        else:
+            print("ignoring --address, it does not look like a Bitcoin address")
     mon.tuner = TunerMgr(mon)
     for h in args.hosts:
         if not mon.add_host(h, explicit=True) and not valid_host(h):
@@ -1125,6 +1261,13 @@ html[data-theme=light] .icon .moon{display:none}
 .pill.solo{color:#f7931a;border-color:rgba(247,147,26,.5);background:rgba(247,147,26,.13)}
 .pill.pooled{color:#60a5fa;border-color:rgba(96,165,250,.5);background:rgba(96,165,250,.13)}
 .pill.unk{color:var(--dim)}
+.wbanner{border-radius:14px;padding:12px 16px;margin-bottom:12px;background:rgba(251,113,133,.14);border:1px solid rgba(251,113,133,.6);color:var(--txt)}
+.wbanner h2{margin:0 0 4px;font-size:16px;letter-spacing:.06em;color:var(--red)}
+.wbanner p{margin:3px 0;font-size:13.5px;word-break:break-all}
+.setf label{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px}
+.setf input{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:9px 10px;border-radius:10px;font-size:14px;outline:none}
+.setf .note{font-size:13px;color:var(--dim);line-height:1.5;margin:8px 0}
+.setf .brow{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .banner{position:relative;overflow:hidden;border-radius:18px;padding:18px 20px;margin-bottom:14px;color:#1b1200;background:linear-gradient(110deg,#ffd76a,#f7931a 45%,#ffd76a);background-size:200% 100%;animation:shine 3s linear infinite;box-shadow:0 0 50px rgba(247,147,26,.5)}
 @keyframes shine{to{background-position:-200% 0}}
 .banner h2{margin:0 0 6px;font-size:26px;letter-spacing:.08em}
@@ -1315,6 +1458,7 @@ html.compact #sections>.sec>.grip{display:none}
     <button class="btn icon" id="viewBtn" title="Switch between full and compact view" aria-label="Toggle full or compact view"><svg class="cmp" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg><svg class="exp" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button class="btn icon trashbtn" id="trashBtn" title="Trash: cards you removed from the dashboard" aria-label="Open trash"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span class="bdg" id="trashN">0</span></button>
     <button class="btn icon soundbtn" id="soundBtn" title="Block alert sound" aria-label="Block alert sound"><svg class="spk" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg><svg class="mut" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6"/></svg></button>
+    <button class="btn icon" id="setBtn" title="Settings" aria-label="Open settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
     <button class="btn icon bell" id="bellBtn" title="Browser alerts when a block is found" aria-label="Toggle block found alerts"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 003.4 0"/></svg></button>
     <form class="add" id="addForm"><input id="addIp" placeholder="add miner IP" autocomplete="off"><button class="btn" type="submit">Add</button></form>
     <button class="btn pri" id="scanBtn" title="Scan the network again for new miners">&#8635; Refresh</button>
@@ -1334,6 +1478,8 @@ html.compact #sections>.sec>.grip{display:none}
   </div>
 
   <div id="main" style="display:none">
+    <div id="walletBanner"></div>
+    <div id="poolBanner"></div>
     <div id="blockBanner"></div>
     <div id="sections">
     <div class="kpis" id="kpis"></div>
@@ -1363,6 +1509,7 @@ html.compact #sections>.sec>.grip{display:none}
 
 <canvas id="confetti"></canvas>
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
+<div class="modal" id="setModal"><div class="sheet" id="setSheet" style="max-width:640px"></div></div>
 
 <script>
 const $=(s,el)=>(el||document).querySelector(s);
@@ -1824,6 +1971,58 @@ function renderBanner(){
   h+='<p style="font-weight:500;font-size:12.5px;margin-top:10px">Confirm it on your pool page and mempool.space. Dismissing hides this banner in the dashboard only and does not change the miner.</p></div>';
   el.innerHTML=h;document.title="BLOCK FOUND - Bitaxe Monitor";
 }
+function renderWalletBanner(){
+  const el=$("#walletBanner");const bad=S.miners.filter(m=>m.online&&m.wallet_mismatch&&m.wallet_mismatch.length);
+  if(!bad.length){el.innerHTML="";return}
+  const exp=(S.wallet&&S.wallet.expected)||"";
+  let h='<div class="wbanner"><h2>WALLET ADDRESS MISMATCH</h2>';
+  bad.forEach(m=>{
+    const parts=m.wallet_mismatch.map(x=>(x.slot==="main"?"main pool":"fallback pool")+" pays "+esc(x.address));
+    h+="<p>"+esc(nameOf(m.ip))+": "+parts.join(", ")+"</p>";
+    const key="wallet:"+m.ip+":"+m.wallet_mismatch.map(x=>x.slot+x.address).join(",");
+    if(!S.notified[key]){S.notified[key]=true;notify("Wallet address mismatch",nameOf(m.ip)+" is not using your payout address");alertSound()}
+  });
+  h+="<p>Expected "+esc(exp)+". Open the miner's Pool page and fix it. This clears by itself once every miner matches.</p></div>";
+  el.innerHTML=h;
+}
+function renderPoolBanner(){
+  const el=$("#poolBanner");const bad=S.miners.filter(m=>m.online&&m.pool_check&&m.pool_check.alert);
+  if(!bad.length){el.innerHTML="";return}
+  let h='<div class="wbanner"><h2>POOL HASHRATE CHECK FAILED</h2>';
+  bad.forEach(m=>{
+    const k=m.pool_check;
+    const t=k.status==="missing"?"the pool does not list this worker":"the pool sees "+fmtH(k.pool)+" but the miner reports "+fmtH(k.miner)+" ("+Math.round(k.ratio*100)+"%)";
+    h+="<p>"+esc(nameOf(m.ip))+": "+t+"</p>";
+    const key="poolchk:"+m.ip+":"+k.status;
+    if(!S.notified[key]){S.notified[key]=true;notify("Pool hashrate check failed",nameOf(m.ip)+": "+t);alertSound()}
+  });
+  h+="<p>For about 10 minutes the pool has seen much less work than the miner claims. Check the miner's Pool page and the pool's worker page.</p></div>";
+  el.innerHTML=h;
+}
+function openSettings(){
+  const w=S.wallet||{};
+  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div></div>';
+  setNote();
+  $("#setModal").classList.add("on");document.body.style.overflow="hidden";
+  $("#setClose").onclick=closeSettings;
+  $("#setSave").onclick=()=>saveWallet($("#setAddr").value.trim());
+  $("#setClear").onclick=()=>{$("#setAddr").value="";saveWallet("")};
+}
+function setNote(){
+  const w=S.wallet||{};const n=$("#setNote");if(!n)return;
+  if(w.saved)n.textContent="Alerts when any miner's main or fallback pool user is a different address. Worker names after the dot are ignored.";
+  else if(w.expected)n.textContent="Not set. Using the address most of your miners share ("+w.expected+") and flagging any miner that differs. Save an address to pin it.";
+  else n.textContent="Not set, and your miners do not share one address yet, so no alerts will fire. Save an address to turn them on.";
+}
+async function saveWallet(a){
+  try{const r=await fetch("/api/wallet",{method:"POST",body:JSON.stringify({address:a})});const j=await r.json();
+    if(!j.ok){say(j.error||"could not save");return}
+    say(a?"Payout address saved":"Payout address cleared");closeSettings();tick(true)}catch(e){say("could not reach the server")}
+}
+function closeSettings(){$("#setModal").classList.remove("on");document.body.style.overflow=""}
+$("#setModal").addEventListener("click",e=>{if(e.target.id==="setModal")closeSettings()});
+$("#setBtn").onclick=openSettings;
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closeSettings()});
 function notify(t,b){try{if("Notification"in window&&Notification.permission==="granted"&&store("alerts")==="1")new Notification(t,{body:b})}catch(e){}}
 function bellSync(){const on="Notification"in window&&Notification.permission==="granted"&&store("alerts")==="1";$("#bellBtn").classList.toggle("on",on)}
 function confetti(){
@@ -1850,6 +2049,8 @@ function renderRewards(){
     if(links.length)c1+='<div class="row"><span>Links</span><b>'+links.join(" &middot; ")+"</b></div>";
     c1+="<p>"+(mode==="solo"?"Solo: nothing is paid until one of your miners finds a whole block. Then the entire block reward goes straight to your address.":mode==="pool"?"Pool: the pool combines everyone's hashrate and shares each block reward by the work you contributed. Payouts are credited to your pool account, which this dashboard cannot see, so check the pool for your balance.":"Could not tell whether this is solo or pool mining from the pool address. Check your pool's website.")+"</p></div>";
   });
+  const pcs=S.miners.filter(m=>m.pool_check&&m.pool_check.pool);
+  if(pcs.length){c1+='<div class="poolbox"><div class="t"><span>Pool hashrate check</span></div>';pcs.forEach(m=>{const k=m.pool_check;c1+='<div class="row"><span>'+esc(nameOf(m.ip))+'</span><b>'+esc(fmtH(k.pool))+" seen of "+esc(fmtH(k.miner))+" reported</b></div>"});c1+="</div>"}
   if(!(S.pools||[]).length)c1+="<p>Waiting for miner data.</p>";
   if(!S.miners.some(m=>m.block&&m.block.reports))c1+="<p>These miners do not report block finds (needs AxeOS 2.11 or newer), so only your pool page can confirm one.</p>";
   c1+="</div>";
@@ -1890,7 +2091,7 @@ $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal()})
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
 
 function apply(s){
-  if(s){S.miners=s.miners;S.scan=s.scan;S.interval=s.interval;S.network=s.network||{};S.pools=s.pools||[];S.events=s.events||[];S.offline=!!s.offline;S.tuning=s.tuning||[]}
+  if(s){S.miners=s.miners;S.scan=s.scan;S.interval=s.interval;S.network=s.network||{};S.pools=s.pools||[];S.events=s.events||[];S.offline=!!s.offline;S.tuning=s.tuning||[];S.wallet=s.wallet||{}}
   const has=S.miners.length>0;
   $("#main").style.display=has?"block":"none";$("#empty").classList.toggle("on",!has);
   if(!has){$("#emptyTxt").textContent=S.scan&&S.scan.scanning?"Scanning "+S.scan.subnet+" ("+S.scan.done+" of "+S.scan.total+" addresses checked)":""+(S.scan&&S.scan.last?"Scanned "+S.scan.subnet+" from "+S.scan.local_ip+" and no Bitaxe or AxeOS miner answered. If your miners are on another network, or a VPN is on, add one by IP address above.":"Scanning your network for Bitaxe and AxeOS miners")}
@@ -1902,7 +2103,7 @@ function apply(s){
     const cg=$("#cards");
     if(!cg._ordered||cg._count!==Object.keys(S.cards).length){cg._ordered=true;cg._count=Object.keys(S.cards).length;applyOrder(cg,$$("#cards .card"),"layout:cards",e=>e.dataset.ip);makeSortable(cg,".card","layout:cards",e=>e.dataset.ip,null)}
     initSections();
-    updateKpis();renderLegend();renderBanner();renderRewards();markTrash();
+    updateKpis();renderLegend();renderWalletBanner();renderPoolBanner();renderBanner();renderRewards();markTrash();
     if(S.open){const m=S.miners.find(x=>x.ip===S.open);if(m&&$("#mFacts"))$("#mFacts").innerHTML=modalFacts(m)}
   }
   updateScanUi();

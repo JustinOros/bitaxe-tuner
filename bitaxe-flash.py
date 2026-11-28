@@ -91,7 +91,7 @@ def list_ports():
     code = (
         "import serial.tools.list_ports as p\n"
         "for x in p.comports():\n"
-        "    print(x.device + '\\t' + (x.description or ''))\n"
+        "    print(x.device + '\\t' + (x.description or '') + '\\t' + ('usb' if x.vid else ''))\n"
     )
     r = subprocess.run([PY, "-c", code], capture_output=True, text=True)
     ports = []
@@ -101,8 +101,9 @@ def list_ports():
         parts = line.split("\t")
         dev = parts[0]
         desc = parts[1] if len(parts) > 1 else ""
+        is_usb = len(parts) > 2 and parts[2] == "usb"
         low = (dev + desc).lower()
-        if "bluetooth" in low or "debug-console" in low or dev.startswith("/dev/tty."):
+        if not is_usb or "bluetooth" in low or "debug-console" in low or dev.startswith("/dev/tty."):
             continue
         ports.append((dev, desc))
     return ports
@@ -111,16 +112,18 @@ def list_ports():
 def pick_port(arg):
     if arg:
         return arg
-    ports = list_ports()
-    if not ports:
-        print("No serial device found.")
-        print("Connect the miner with a data capable USB-C cable.")
-        print("If it still does not show up, hold the BOOT button while plugging it in.")
-        manual = ask("Enter a port manually, or press Enter to quit")
-        if not manual:
+    while True:
+        ports = list_ports()
+        if ports:
+            break
+        print("\nNo USB miner found. Other devices such as Bluetooth speakers are ignored.")
+        print("  - Connect the miner's USB-C port to this Mac with a data capable cable")
+        print("    (some charging cables carry power only)")
+        print("  - If it still does not show up, unplug it, hold the BOOT button, and plug it back in")
+        answer = ask("Press Enter to scan again, or type q to quit")
+        if answer.lower() == "q":
             sys.exit(1)
-        return manual
-    print("Serial devices found:")
+    print("USB serial devices found:")
     for i, (dev, desc) in enumerate(ports, 1):
         print("  %d) %s  %s" % (i, dev, desc))
     while True:
@@ -256,8 +259,8 @@ def confirm_flash(rev, path):
     print("Before you continue, make sure of the following:")
     print("  - The silkscreen near the power jack reads %s" % rev)
     print("  - The ASIC chip is a BM1370")
-    print("  - You power it only with the adapter made for this board")
-    print("    (a real Gamma runs on 5V, so never use a 12V supply on it)")
+    print("  - You power it only with the adapter that came with it")
+    print("    (check the voltage printed next to the power jack and never swap supplies)")
     print("  - A backup of the original firmware was saved above")
     print("=" * 62)
     return ask("Type FLASH to continue, or anything else to stop") == "FLASH"
