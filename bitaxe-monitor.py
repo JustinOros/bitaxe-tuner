@@ -1784,7 +1784,7 @@ function initSections(){
 function resetLayout(){
   try{localStorage.removeItem("layout:sections");localStorage.removeItem("layout:cards");localStorage.removeItem("layout:kpis");localStorage.removeItem("layout:rewards")}catch(e){}
   const kp=$("#kpis");["hash","power","eff","online","shares","best","blocks","hot"].forEach(k=>{const e=$('.kpi[data-k="'+k+'"]',kp);if(e)kp.appendChild(e)});
-  const rg=$("#rgrid");["r1","r2","r3"].forEach(id=>{const e=$("#"+id,rg);if(e)rg.appendChild(e)});
+  const rg=$("#rgrid");["r1","r2","r3","r4"].forEach(id=>{const e=$("#"+id,rg);if(e)rg.appendChild(e)});
   const sec=$("#sections");["kpis","cards","rewards","trends"].forEach(id=>sec.appendChild($("#"+id)));
   S.miners.forEach(m=>$("#cards").appendChild(S.cards[m.ip]));
 }
@@ -1927,7 +1927,7 @@ function renderMain(){
   const ips=S.miners.map(m=>m.ip).filter(ip=>S.hist.miners[ip]);
   const cv=$("#mainChart");bindHover(cv);
   const cfg=cfgFor(S.metric,ips,false);cfg.avg=S.avg;drawChart(cv,cfg,null);
-  const w=cfg.avgWin,dur=w<5400?Math.max(1,Math.round(w/60))+(Math.round(w/60)===1?" minute":" minutes"):(w/3600).toFixed(w<36000?1:0)+" hours";
+  const w=cfg.avgWin,mins=Math.max(1,Math.round(w/60)),dur=w<5400?mins+(mins===1?" minute":" minutes"):(w/3600).toFixed(w<36000?1:0)+" hours";
   $("#avgNote").textContent=S.avg?"Dashed line: rolling average over the last "+dur+(METRICS[S.metric].stack?", offline moments left out":""):"";
 }
 function renderAll(){renderMain();updateSparks();updateKpiSparks();if(S.open)renderModalCharts()}
@@ -2055,6 +2055,8 @@ function confetti(){
   const t0=performance.now();
   (function f(now){ctx.clearRect(0,0,c.width,c.height);ps.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.r+=p.vr;ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.r);ctx.fillStyle=p.c;ctx.fillRect(-p.s/2,-p.s/3,p.s,p.s*.6);ctx.restore()});if(now-t0<7000)requestAnimationFrame(f);else ctx.clearRect(0,0,c.width,c.height)})(t0);
 }
+function poolFee(){const v=store("poolfee");if(v===null||v==="")return 2;const f=Number(v);return isFinite(f)?Math.min(100,Math.max(0,f)):2}
+function btcUsd(sats){const p=S.network&&S.network.usd;const b=(sats/1e8).toFixed(8)+" BTC";return p?b+" ($"+usdFmt(sats/1e8*p)+")":b}
 function renderRewards(){
   const net=S.network||{},on=S.miners.filter(m=>m.online&&m.info);
   const hs=m=>(Number(m.info.hashRate)||0)*1e9;
@@ -2101,14 +2103,27 @@ function renderRewards(){
     c3+="<p>"+(soloH>0?"These are averages. Solo mining pays nothing most days and the whole reward on the lucky day, so real results vary hugely. ":"")+"Earnings are before any pool fee.</p>";
   }else c3+="<p>"+(S.offline?"Offline mode is on, so odds cannot be calculated.":"Odds appear once network data and miner hashrate are available.")+"</p>";
   c3+="</div>";
+  let c4='<div class="rc"><h4>Estimated pool results</h4>';
+  if(netH&&allH>0){
+    const fee=poolFee(),daySats=allH/netH*144*reward,after=daySats*(1-fee/100);
+    c4+='<div class="row"><span>Pool fee</span><b><input id="feeIn" type="number" min="0" max="100" step="0.1" value="'+fee+'" style="width:62px;background:var(--panel);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:3px 6px;text-align:right"> %</b></div>';
+    c4+='<div class="row"><span>Per day</span><b>'+esc(btcUsd(after))+"</b></div>";
+    c4+='<div class="row"><span>Per month</span><b>'+esc(btcUsd(after*30.44))+"</b></div>";
+    c4+='<div class="row"><span>Per year</span><b>'+esc(btcUsd(after*365))+"</b></div>";
+    c4+='<div class="row"><span>Solo average per year</span><b>'+esc(btcUsd(daySats*365))+"</b></div>";
+    c4+="<p>A pool pays a small share every day. Solo averages the same before fees, but it pays nothing unless one of your miners finds a whole block. Fees and payout rules differ by pool, and this assumes one that pays for every share, using today's hashrate, network and price.</p>";
+  }else c4+="<p>"+(S.offline?"Offline mode is on, so this cannot be calculated.":"Appears once network data and miner hashrate are available.")+"</p>";
+  c4+="</div>";
   const rg=$("#rgrid");
-  [["r1",c1],["r2",c2],["r3",c3]].forEach(([id,h])=>{
+  [["r1",c1],["r2",c2],["r3",c3],["r4",c4]].forEach(([id,h])=>{
+    if(id==="r4"&&document.activeElement&&document.activeElement.id==="feeIn")return;
     let el=$("#"+id,rg);
     if(!el){el=document.createElement("div");el.className="rc";el.id=id;el.draggable=true;rg.appendChild(el)}
     el.innerHTML=h.slice('<div class="rc">'.length,h.length-6);
   });
   if(!rg._ordered){rg._ordered=true;applyOrder(rg,Array.from(rg.children),"layout:rewards",e=>e.id);makeSortable(rg,".rc","layout:rewards",e=>e.id,null)}
 }
+$("#rgrid").addEventListener("change",e=>{if(e.target.id!=="feeIn")return;const v=Number(e.target.value);store("poolfee",String(isFinite(v)?Math.min(100,Math.max(0,v)):2));e.target.blur();renderRewards()});
 function closeModal(){S.open=null;$("#modal").classList.remove("on");document.body.style.overflow=""}
 $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
