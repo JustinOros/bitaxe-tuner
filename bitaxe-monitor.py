@@ -1215,6 +1215,8 @@ html[data-theme=light] .icon .moon{display:none}
 .card.offline{opacity:.6;filter:saturate(.4)}
 .ch{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .name{font-size:18px;font-weight:800;letter-spacing:.01em}
+.sub a{color:inherit;text-decoration:none;border-bottom:1px dotted currentColor}
+.sub a:hover{color:var(--cyan)}
 .sub{font-size:12px;color:var(--dim);margin-top:3px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .pill{font-size:11px;font-weight:700;letter-spacing:.06em;padding:4px 10px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
 .pill.ok{color:var(--green);border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.1)}
@@ -1491,8 +1493,10 @@ html.compact #sections>.sec>.grip{display:none}
         <div class="seg" id="metricSeg"></div>
         <div class="sp"></div>
         <div class="seg" id="rangeSeg"></div>
+        <button class="btn" id="avgBtn" title="Show a dashed rolling average for each miner">Avg</button>
       </div>
       <div class="legend" id="legend"></div>
+      <div class="msg" id="avgNote" style="margin:0 0 8px;color:var(--dim)"></div>
       <div class="chart"><canvas id="mainChart"></canvas><div class="tip"></div></div>
     </div>
     </div>
@@ -1517,7 +1521,7 @@ const $$=(s,el)=>Array.from((el||document).querySelectorAll(s));
 const COLORS=["#22d3ee","#f7931a","#a78bfa","#34d399","#f472b6","#60a5fa","#fbbf24","#fb7185"];
 const RANGES=[[300,"5 min"],[900,"15 min"],[3600,"1 hour"],[21600,"6 hours"],[86400,"24 hours"],[604800,"7 days"],[2592000,"30 days"]];
 function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
-const S={drawn:false,notified:{},network:{},pools:[],events:[],miners:[],hist:null,range:Number(store("range"))||3600,metric:store("metric")||"hash",unit:store("unit")||"F",open:null,lastOk:0,scan:{},cards:{}};
+const S={drawn:false,notified:{},network:{},pools:[],events:[],miners:[],hist:null,range:Number(store("range"))||3600,metric:store("metric")||"hash",unit:store("unit")||"F",avg:store("avg")!=="0",open:null,lastOk:0,scan:{},cards:{}};
 function theme(){const cs=getComputedStyle(document.documentElement);const g=k=>cs.getPropertyValue(k).trim();return{dim:g("--dim"),grid:g("--gridc"),cross:g("--cross"),bg:g("--bg")}}
 function setTheme(t,save){document.documentElement.setAttribute("data-theme",t);if(save)store("theme",t)}
 setTheme(store("theme")==="light"?"light":"dark",false);
@@ -1617,6 +1621,21 @@ function drawChart(canvas,cfg,hoverT){
         if(pts.length>1){ctx.beginPath();pts.forEach((p,i)=>{const x=X(p[0]),y=Y(p[1]);if(i===0||p[0]-pts[i-1][0]>gap){if(i>0){ctx.lineTo(X(pts[i-1][0]),T+ph);ctx.lineTo(first,T+ph);ctx.closePath()}ctx.moveTo(x,y);first=x}else ctx.lineTo(x,y);lastp=p});ctx.lineTo(X(lastp[0]),T+ph);ctx.lineTo(first,T+ph);ctx.closePath();const g=ctx.createLinearGradient(0,T,0,T+ph);g.addColorStop(0,s.color+"44");g.addColorStop(1,s.color+"00");ctx.fillStyle=g;ctx.fill()}}
       trace(s.pts,p=>p[1]);ctx.strokeStyle=s.color;ctx.lineWidth=2;ctx.lineJoin="round";ctx.shadowColor=s.color;ctx.shadowBlur=9;ctx.stroke();ctx.shadowBlur=0});
   }
+  if(cfg.avg&&ts.length>2){
+    const Wn=cfg.avgWin;const acc2=ts.map(()=>0);
+    cfg.series.forEach(s=>{
+      const m=val.get(s);const pre=[0],cnt=[0];
+      ts.forEach(t=>{const v=m.get(t);const ok=v!=null&&!(cfg.skip0&&v<=0);pre.push(pre[pre.length-1]+(ok?v:0));cnt.push(cnt[cnt.length-1]+(ok?1:0))});
+      const av=ts.map(()=>null);let j=0;
+      ts.forEach((t,i)=>{while(ts[j]<t-Wn)j++;const n=cnt[i+1]-cnt[j];if(n>0)av[i]=(pre[i+1]-pre[j])/n});
+      const line=cfg.stack?av.map((v,i)=>{acc2[i]+=(v==null?0:v);return v==null?null:acc2[i]}):av;
+      const path=()=>{ctx.beginPath();let open=false;line.forEach((v,i)=>{if(v==null){open=false;return}const x=X(ts[i]),y=Y(v);if(!open){ctx.moveTo(x,y);open=true}else ctx.lineTo(x,y)})};
+      ctx.save();ctx.setLineDash([7,5]);ctx.lineJoin="round";
+      path();ctx.strokeStyle=th.bg;ctx.globalAlpha=.55;ctx.lineWidth=4;ctx.stroke();
+      path();ctx.globalAlpha=1;ctx.strokeStyle=s.color;ctx.lineWidth=2;ctx.stroke();
+      ctx.restore();
+    });
+  }
   const tipEl=canvas.parentNode.querySelector(".tip");
   if(hoverT!=null&&ts.length){
     let bi=0,bd=Infinity;ts.forEach((t,i)=>{const d=Math.abs(t-hoverT);if(d<bd){bd=d;bi=i}});
@@ -1656,7 +1675,7 @@ function totalPts(key){
 }
 function cfgFor(key,ips,single){
   const m=METRICS[key];
-  return{x0:S.hist.start,x1:S.hist.end,bucket:S.hist.bucket,stack:!!m.stack&&!single,zero:m.zero,span:m.span?m.span():0,fmt:m.fmt,axis:v=>m.fmt(v),unit:mUnit(m),series:ips.map(ip=>({name:nameOf(ip),color:colorOf(ip),pts:histSeries(ip,key)}))};
+  return{x0:S.hist.start,x1:S.hist.end,bucket:S.hist.bucket,avgWin:Math.max(S.hist.bucket*3,(S.hist.end-S.hist.start)/12),skip0:!!m.stack,stack:!!m.stack&&!single,zero:m.zero,span:m.span?m.span():0,fmt:m.fmt,axis:v=>m.fmt(v),unit:mUnit(m),series:ips.map(ip=>({name:nameOf(ip),color:colorOf(ip),pts:histSeries(ip,key)}))};
 }
 
 function buildKpis(){
@@ -1693,7 +1712,7 @@ function updateKpiSparks(){
     let pts;if(k==="eff"){const hh=new Map(totalPts("hash")),pp=new Map(totalPts("power"));pts=Array.from(hh.keys()).sort((a,b)=>a-b).map(t=>[t,hh.get(t)>0&&pp.has(t)?pp.get(t)/hh.get(t):null])}else pts=totalPts(k);
     spark(cv,pts,c)});
 }
-const CARD=`<div class="ch"><div><div class="name" data-k="name"></div><div class="sub"><span data-k="ip"></span> &middot; <span data-k="model"></span></div></div><div class="pills"><span class="pill" data-k="mode"></span><span class="pill" data-k="pill"></span></div></div>
+const CARD=`<div class="ch"><div><div class="name" data-k="name"></div><div class="sub"><a data-k="ip" target="_blank" rel="noopener" draggable="false" title="Open this miner's own page"></a> &middot; <span data-k="model"></span></div></div><div class="pills"><span class="pill" data-k="mode"></span><span class="pill" data-k="pill"></span></div></div>
 <div class="cb"><div class="ring"><svg viewBox="0 0 120 120"><circle class="bg" cx="60" cy="60" r="52"/><circle class="fg" cx="60" cy="60" r="52" data-k="arc"/></svg><div class="rt"><b data-k="hash">0.00</b><span>TH/S</span><i data-k="pct"></i></div></div>
 <div class="stats">
 <div class="st"><div class="k">ASIC temp</div><div class="x" data-k="temp"></div></div>
@@ -1865,10 +1884,10 @@ soundSync();
 function heatColor(c){return c>=68?"#fb7185":c>=64?"#fbbf24":c>=40?"#34d399":"#22d3ee"}
 function updateCard(m){
   let el=S.cards[m.ip];
-  if(!el){el=document.createElement("article");el.className="card";el.draggable=true;el.dataset.ip=m.ip;el.innerHTML=CARD;el.addEventListener("click",()=>openModal(m.ip));$("#cards").appendChild(el);S.cards[m.ip]=el}
+  if(!el){el=document.createElement("article");el.className="card";el.draggable=true;el.dataset.ip=m.ip;el.innerHTML=CARD;el.addEventListener("click",e=>{if(e.target.closest("a"))return;openModal(m.ip)});$("#cards").appendChild(el);S.cards[m.ip]=el}
   const q=k=>$('[data-k="'+k+'"]',el);const i=m.info||{};
   el.classList.toggle("offline",!m.online);
-  q("name").textContent=i.hostname||m.ip;q("ip").textContent=m.ip;q("model").textContent=[i.ASICModel,i.boardVersion?"board "+i.boardVersion:""].filter(Boolean).join(" ");
+  q("name").textContent=i.hostname||m.ip;q("ip").textContent=m.ip;q("ip").href="http://"+m.ip;q("model").textContent=[i.ASICModel,i.boardVersion?"board "+i.boardVersion:""].filter(Boolean).join(" ");
   const pill=q("pill");
   if(!m.online){pill.textContent=m.info?"OFFLINE":"NO ANSWER";pill.className="pill bad"}
   else if(m.block&&m.block.count>0){pill.textContent="BLOCK FOUND";pill.className="pill solo"}
@@ -1906,15 +1925,19 @@ function renderLegend(){
 function renderMain(){
   if(!S.hist)return;
   const ips=S.miners.map(m=>m.ip).filter(ip=>S.hist.miners[ip]);
-  const cv=$("#mainChart");bindHover(cv);drawChart(cv,cfgFor(S.metric,ips,false),null);
+  const cv=$("#mainChart");bindHover(cv);
+  const cfg=cfgFor(S.metric,ips,false);cfg.avg=S.avg;drawChart(cv,cfg,null);
+  const w=cfg.avgWin,dur=w<5400?Math.max(1,Math.round(w/60))+(Math.round(w/60)===1?" minute":" minutes"):(w/3600).toFixed(w<36000?1:0)+" hours";
+  $("#avgNote").textContent=S.avg?"Dashed line: rolling average over the last "+dur+(METRICS[S.metric].stack?", offline moments left out":""):"";
 }
 function renderAll(){renderMain();updateSparks();updateKpiSparks();if(S.open)renderModalCharts()}
 function buildSegs(){
   $("#metricSeg").innerHTML=Object.keys(METRICS).map(k=>'<button data-m="'+k+'">'+METRICS[k].label+"</button>").join("");
   $("#rangeSeg").innerHTML=RANGES.map(r=>'<button data-r="'+r[0]+'">'+r[1]+"</button>").join("");
-  const sync=()=>{$$("#metricSeg button").forEach(b=>b.classList.toggle("on",b.dataset.m===S.metric));$$("#rangeSeg button").forEach(b=>b.classList.toggle("on",Number(b.dataset.r)===S.range));$$("#unitSeg button").forEach(b=>b.classList.toggle("on",b.dataset.u===S.unit))};
+  const sync=()=>{$$("#metricSeg button").forEach(b=>b.classList.toggle("on",b.dataset.m===S.metric));$$("#rangeSeg button").forEach(b=>b.classList.toggle("on",Number(b.dataset.r)===S.range));$$("#unitSeg button").forEach(b=>b.classList.toggle("on",b.dataset.u===S.unit));$("#avgBtn").classList.toggle("pri",!!S.avg)};
   $("#metricSeg").onclick=e=>{const b=e.target.closest("button");if(!b)return;S.metric=b.dataset.m;store("metric",S.metric);sync();renderMain()};
   $("#rangeSeg").onclick=e=>{const b=e.target.closest("button");if(!b)return;S.range=Number(b.dataset.r);store("range",String(S.range));sync();loadHist()};
+  $("#avgBtn").onclick=()=>{S.avg=!S.avg;store("avg",S.avg?"1":"0");sync();renderMain()};
   $("#unitSeg").onclick=e=>{const b=e.target.closest("button");if(!b)return;S.unit=b.dataset.u;store("unit",S.unit);sync();apply(null);renderAll()};
   sync();
 }
@@ -1926,7 +1949,7 @@ function poolFacts(m){
 }
 function modalFacts(m){
   const i=m.info||{};
-  const f=poolFacts(m).concat([["Address",m.ip],["Firmware",i.version||"-"],["Pool",i.stratumURL?i.stratumURL+(i.stratumPort?":"+i.stratumPort:""):"-"],["Worker",i.stratumUser||"-"],["Pool difficulty",fmtDiff(i.poolDifficulty)],["Best difficulty",fmtDiff(i.bestDiff)],["Best this session",fmtDiff(i.bestSessionDiff)],["Hashrate 1 min",i.hashRate_1m==null?"-":(i.hashRate_1m/1000).toFixed(2)+" TH/s"],["Hashrate 10 min",i.hashRate_10m==null?"-":(i.hashRate_10m/1000).toFixed(2)+" TH/s"],["Hashrate 1 hour",i.hashRate_1h==null?"-":(i.hashRate_1h/1000).toFixed(2)+" TH/s"],["Fan",i.fanrpm==null?"-":fmtN(i.fanrpm)+" RPM ("+fmtN(i.fanspeed)+"%)"],["Wi-Fi signal",i.wifiRSSI==null?"-":i.wifiRSSI+" dBm"],["Core volts actual",i.coreVoltageActual==null?"-":fmtN(i.coreVoltageActual)+" mV"],["Input current",i.current==null?"-":(i.current/1000).toFixed(2)+" A"],["Uptime",i.uptimeSeconds==null?"-":dur(i.uptimeSeconds)],["Power per month",i.power==null?"-":fmtN(i.power*730/1000,1)+" kWh"]]);
+  const f=poolFacts(m).concat([["Address",'<a href="http://'+esc(m.ip)+'" target="_blank" rel="noopener" style="color:var(--cyan)">'+esc(m.ip)+"</a>",true],["Firmware",i.version||"-"],["Pool",i.stratumURL?i.stratumURL+(i.stratumPort?":"+i.stratumPort:""):"-"],["Worker",i.stratumUser||"-"],["Pool difficulty",fmtDiff(i.poolDifficulty)],["Best difficulty",fmtDiff(i.bestDiff)],["Best this session",fmtDiff(i.bestSessionDiff)],["Hashrate 1 min",i.hashRate_1m==null?"-":(i.hashRate_1m/1000).toFixed(2)+" TH/s"],["Hashrate 10 min",i.hashRate_10m==null?"-":(i.hashRate_10m/1000).toFixed(2)+" TH/s"],["Hashrate 1 hour",i.hashRate_1h==null?"-":(i.hashRate_1h/1000).toFixed(2)+" TH/s"],["Fan",i.fanrpm==null?"-":fmtN(i.fanrpm)+" RPM ("+fmtN(i.fanspeed)+"%)"],["Wi-Fi signal",i.wifiRSSI==null?"-":i.wifiRSSI+" dBm"],["Core volts actual",i.coreVoltageActual==null?"-":fmtN(i.coreVoltageActual)+" mV"],["Input current",i.current==null?"-":(i.current/1000).toFixed(2)+" A"],["Uptime",i.uptimeSeconds==null?"-":dur(i.uptimeSeconds)],["Power per month",i.power==null?"-":fmtN(i.power*730/1000,1)+" kWh"]]);
   return f.map(x=>'<div class="fact"><div class="k">'+x[0]+'</div><div class="x">'+(x[2]?x[1]:esc(x[1]))+"</div></div>").join("");
 }
 const MODAL_CHARTS=[["hash","Hashrate"],["temp","Temperatures"],["power","Power"],["eff","Efficiency"],["err","Error rate"],["volt","Input voltage"]];
