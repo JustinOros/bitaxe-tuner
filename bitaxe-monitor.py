@@ -1860,7 +1860,14 @@ function playFanfare(){
   for(let k=0;k<3;k++){const at=end+0.5+k*0.28;sndNote(c,at,2093,0.5,0.07,"sine")}
   return true;
 }
+function playWarning(){
+  const c=sndCtx();if(!c)return false;
+  const t=c.currentTime+0.05;
+  [[392,0],[294,0.3],[392,0.75],[294,1.05]].forEach(([f,d])=>{sndNote(c,t+d,f,0.28,0.2,"square");sndNote(c,t+d,f/2,0.28,0.1,"sine")});
+  return true;
+}
 function alertSound(){if(soundOn())playFanfare()}
+function warnSound(){if(soundOn())playWarning()}
 function alertRepeat(on){
   if(on&&soundOn()){
     if(!SND.repeat){SND.count=0;SND.repeat=setInterval(()=>{if(!soundOn()){alertRepeat(false);return}playFanfare();confetti()},60000)}
@@ -2003,7 +2010,7 @@ function renderWalletBanner(){
     const parts=m.wallet_mismatch.map(x=>(x.slot==="main"?"main pool":"fallback pool")+" pays "+esc(x.address));
     h+="<p>"+esc(nameOf(m.ip))+": "+parts.join(", ")+"</p>";
     const key="wallet:"+m.ip+":"+m.wallet_mismatch.map(x=>x.slot+x.address).join(",");
-    if(!S.notified[key]){S.notified[key]=true;notify("Wallet address mismatch",nameOf(m.ip)+" is not using your payout address");alertSound()}
+    if(!S.notified[key]){S.notified[key]=true;notify("Wallet address mismatch",nameOf(m.ip)+" is not using your payout address");warnSound()}
   });
   h+="<p>Expected "+esc(exp)+". Open the miner's Pool page and fix it. This clears by itself once every miner matches.</p></div>";
   el.innerHTML=h;
@@ -2017,7 +2024,7 @@ function renderPoolBanner(){
     const t=k.status==="missing"?"the pool does not list this worker":"the pool sees "+fmtH(k.pool)+" but the miner reports "+fmtH(k.miner)+" ("+Math.round(k.ratio*100)+"%)";
     h+="<p>"+esc(nameOf(m.ip))+": "+t+"</p>";
     const key="poolchk:"+m.ip+":"+k.status;
-    if(!S.notified[key]){S.notified[key]=true;notify("Pool hashrate check failed",nameOf(m.ip)+": "+t);alertSound()}
+    if(!S.notified[key]){S.notified[key]=true;notify("Pool hashrate check failed",nameOf(m.ip)+": "+t);warnSound()}
   });
   h+="<p>For about 10 minutes the pool has seen much less work than the miner claims. Check the miner's Pool page and the pool's worker page.</p></div>";
   el.innerHTML=h;
