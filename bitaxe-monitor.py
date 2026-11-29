@@ -1850,14 +1850,52 @@ function sndNote(c,t,f,d,v,type){
   g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(v,t+0.015);g.gain.exponentialRampToValueAtTime(0.0001,t+d);
   o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+d+0.05);
 }
+let JP=null;
+function jpOut(c){
+  if(!SND.nb){const b=c.createBuffer(1,c.sampleRate,c.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;SND.nb=b}
+  const g=c.createGain(),k=c.createDynamicsCompressor();g.gain.value=0.7;g.connect(k);k.connect(c.destination);JP=g;
+}
+function jpTick(c,t,v){
+  const s=c.createBufferSource();s.buffer=SND.nb;
+  const f=c.createBiquadFilter();f.type="bandpass";f.frequency.value=2800;f.Q.value=2;
+  const g=c.createGain();g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(0.0001,t+0.03);
+  s.connect(f);f.connect(g);g.connect(JP);s.start(t);s.stop(t+0.05);
+}
+function jpBell(c,t,f,d,v){
+  [[1,1],[2.76,0.45],[5.4,0.22],[8.93,0.1]].forEach(([m,a],i)=>{
+    const o=c.createOscillator(),g=c.createGain();
+    o.type="sine";o.frequency.value=f*m;
+    g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(v*a,t+0.004);g.gain.exponentialRampToValueAtTime(0.0001,t+d/(1+0.5*i));
+    o.connect(g);g.connect(JP);o.start(t);o.stop(t+d+0.05);
+  });
+}
+function jpTone(c,t,f,d,v,type){
+  const o=c.createOscillator(),g=c.createGain();
+  o.type=type||"triangle";o.frequency.value=f;
+  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(v,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+d);
+  o.connect(g);g.connect(JP);o.start(t);o.stop(t+d+0.05);
+}
+function jpCoin(c,t,v){
+  const f=1900+Math.random()*1900;
+  [[1,1],[1.5,0.6]].forEach(([m,a])=>{
+    const o=c.createOscillator(),g=c.createGain();
+    o.type="sine";o.frequency.value=f*m;
+    g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(v*a,t+0.003);g.gain.exponentialRampToValueAtTime(0.0001,t+0.16);
+    o.connect(g);g.connect(JP);o.start(t);o.stop(t+0.2);
+  });
+  jpTick(c,t,v*0.6);
+}
 function playFanfare(){
   const c=sndCtx();if(!c)return false;
+  jpOut(c);
   const t=c.currentTime+0.05;
-  const run=[523.25,659.25,783.99,1046.5,783.99,1046.5,1318.5];
-  run.forEach((f,i)=>{const at=t+i*0.13;sndNote(c,at,f,0.45,0.22,"triangle");sndNote(c,at,f*2,0.3,0.06,"sine")});
-  const end=t+run.length*0.13+0.05;
-  [523.25,659.25,783.99,1046.5].forEach(f=>sndNote(c,end,f,1.3,0.12,"triangle"));
-  for(let k=0;k<3;k++){const at=end+0.5+k*0.28;sndNote(c,at,2093,0.5,0.07,"sine")}
+  for(let i=0;i<14;i++)jpTone(c,t+i*0.06,i%2?784:1046.5,0.1,0.14,"square");
+  const run=[523.25,659.25,783.99,1046.5,1318.5,1568,2093];
+  run.forEach((f,i)=>jpBell(c,t+0.9+i*0.085,f,0.9,0.16));
+  const e=t+0.9+run.length*0.085+0.05;
+  [1046.5,1318.5,1568,2093].forEach(f=>jpBell(c,e,f,2.2,0.15));
+  [523.25,659.25,783.99].forEach(f=>jpTone(c,e,f,1.6,0.1,"triangle"));
+  for(let i=0;i<70;i++)jpCoin(c,e+2.6*Math.pow(Math.random(),1.5),0.1*(0.5+Math.random()*0.7));
   return true;
 }
 function playWarning(){
