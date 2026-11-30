@@ -2062,7 +2062,7 @@ function renderPoolBanner(){
     const t=k.status==="missing"?"the pool does not list this worker":"the pool sees "+fmtH(k.pool)+" but the miner reports "+fmtH(k.miner)+" ("+Math.round(k.ratio*100)+"%)";
     h+="<p>"+esc(nameOf(m.ip))+": "+t+"</p>";
     const key="poolchk:"+m.ip+":"+k.status;
-    if(!S.notified[key]){S.notified[key]=true;notify("Pool hashrate check failed",nameOf(m.ip)+": "+t);warnSound()}
+    S.notified[key]=true;
   });
   h+="<p>For about 10 minutes the pool has seen much less work than the miner claims. Check the miner's Pool page and the pool's worker page.</p></div>";
   el.innerHTML=h;
