@@ -1481,6 +1481,7 @@ html.compact #sections>.sec>.grip{display:none}
 
   <div id="main" style="display:none">
     <div id="walletBanner"></div>
+    <div id="heatBanner"></div>
     <div id="poolBanner"></div>
     <div id="blockBanner"></div>
     <div id="sections">
@@ -1915,12 +1916,13 @@ function soundSync(){
   const on=soundOn();const b=$("#soundBtn");
   b.classList.toggle("on",on);b.classList.toggle("muted",!on);
   const pop=$("#soundPop");
-  pop.innerHTML='<h3>Block alert sound</h3><div class="it"><span>Sound<small>'+(on?"Plays when a block is found and again every minute until you dismiss the banner":"Muted")+'</small></span><button class="btn '+(on?"pri":"")+'" id="sndToggle">'+(on?"On":"Off")+'</button></div><div class="it"><span>Hear it first<small>Plays the alert once so you know what to expect</small></span><button class="btn" id="sndTest">Play test</button></div><div class="empty2">Your browser only allows sound after you have clicked on the page once, so keep this tab open and click anywhere after loading it.</div>';
+  pop.innerHTML='<h3>Block alert sound</h3><div class="it"><span>Sound<small>'+(on?"Plays when a block is found and again every minute until you dismiss the banner":"Muted")+'</small></span><button class="btn '+(on?"pri":"")+'" id="sndToggle">'+(on?"On":"Off")+'</button></div><div class="it"><span>Hear it first<small>Plays the alert once so you know what to expect</small></span><button class="btn" id="sndTest">Play test</button></div><div class="it"><span>Heat alarm<small>A siren that repeats every 30 seconds while any ASIC is at its temperature limit</small></span><button class="btn" id="sndHeatTest">Play test</button></div><div class="empty2">Your browser only allows sound after you have clicked on the page once, so keep this tab open and click anywhere after loading it.</div>';
 }
 $("#soundBtn").onclick=e=>{e.stopPropagation();const pop=$("#soundPop");$("#trashPop").classList.remove("on");pop.classList.toggle("on");soundSync()};
 $("#soundPop").addEventListener("click",e=>{
   e.stopPropagation();
   if(e.target.closest("#sndToggle")){store("sound",soundOn()?"0":"1");if(!soundOn())alertRepeat(false);soundSync();if(soundOn())playFanfare()}
+  if(e.target.closest("#sndHeatTest")){if(!playSiren())say("This browser could not play sound")}
   if(e.target.closest("#sndTest")){if(!playFanfare())say("This browser could not play sound");confetti()}
 });
 document.addEventListener("click",()=>{$("#soundPop").classList.remove("on");sndCtx()});
@@ -2052,6 +2054,44 @@ function renderWalletBanner(){
   });
   h+="<p>Expected "+esc(exp)+". Open the miner's Pool page and fix it. This clears by itself once every miner matches.</p></div>";
   el.innerHTML=h;
+}
+function playSiren(){
+  const c=sndCtx();if(!c)return false;
+  const t=c.currentTime+0.05;
+  for(let k=0;k<3;k++){
+    const at=t+k*0.5,o=c.createOscillator(),g=c.createGain();
+    o.type="sawtooth";
+    o.frequency.setValueAtTime(420,at);o.frequency.linearRampToValueAtTime(880,at+0.34);
+    g.gain.setValueAtTime(0.0001,at);g.gain.exponentialRampToValueAtTime(0.16,at+0.03);g.gain.setValueAtTime(0.16,at+0.3);g.gain.exponentialRampToValueAtTime(0.0001,at+0.42);
+    o.connect(g);g.connect(c.destination);o.start(at);o.stop(at+0.45);
+  }
+  return true;
+}
+function heatRepeat(on){
+  if(on&&soundOn()){
+    if(!SND.heat){playSiren();SND.heat=setInterval(()=>{if(!soundOn()){heatRepeat(false);return}playSiren()},30000)}
+  }else if(SND.heat){clearInterval(SND.heat);SND.heat=null}
+}
+function renderHeat(){
+  const el=$("#heatBanner");S.hot=S.hot||{};
+  S.miners.forEach(m=>{
+    const t=Number((m.info||{}).temp);
+    if(!m.online||!isFinite(t)){delete S.hot[m.ip];delete S.notified["heat:"+m.ip];return}
+    if(t>=70)S.hot[m.ip]=t;
+    else if(t<68){delete S.hot[m.ip];delete S.notified["heat:"+m.ip]}
+    else if(S.hot[m.ip]!==undefined)S.hot[m.ip]=t;
+  });
+  const ips=Object.keys(S.hot);
+  if(!ips.length){el.innerHTML="";heatRepeat(false);return}
+  let h='<div class="wbanner"><h2>OVERHEATING</h2>';
+  ips.forEach(ip=>{
+    const txt=tC(S.hot[ip]).toFixed(1)+tU();
+    h+="<p>"+esc(nameOf(ip))+": ASIC at "+esc(txt)+", limit about "+esc(tC(70).toFixed(0)+tU())+"</p>";
+    const key="heat:"+ip;
+    if(!S.notified[key]){S.notified[key]=true;notify("Overheating",nameOf(ip)+" ASIC is at "+txt)}
+  });
+  h+="<p>Lower its clock, check its fan and airflow, or power it off. This clears when the ASIC cools below "+esc(tC(68).toFixed(0)+tU())+".</p></div>";
+  el.innerHTML=h;heatRepeat(true);
 }
 function renderPoolBanner(){
   const el=$("#poolBanner");const bad=S.miners.filter(m=>m.online&&m.pool_check&&m.pool_check.alert);
@@ -2186,7 +2226,7 @@ function apply(s){
     const cg=$("#cards");
     if(!cg._ordered||cg._count!==Object.keys(S.cards).length){cg._ordered=true;cg._count=Object.keys(S.cards).length;applyOrder(cg,$$("#cards .card"),"layout:cards",e=>e.dataset.ip);makeSortable(cg,".card","layout:cards",e=>e.dataset.ip,null)}
     initSections();
-    updateKpis();renderLegend();renderWalletBanner();renderPoolBanner();renderBanner();renderRewards();markTrash();
+    updateKpis();renderLegend();renderWalletBanner();renderPoolBanner();renderHeat();renderBanner();renderRewards();markTrash();
     if(S.open){const m=S.miners.find(x=>x.ip===S.open);if(m&&$("#mFacts"))$("#mFacts").innerHTML=modalFacts(m)}
   }
   updateScanUi();
