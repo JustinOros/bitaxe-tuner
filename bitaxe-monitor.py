@@ -2055,6 +2055,7 @@ function renderWalletBanner(){
   h+="<p>Expected "+esc(exp)+". Open the miner's Pool page and fix it. This clears by itself once every miner matches.</p></div>";
   el.innerHTML=h;
 }
+function heatLimit(){const v=Number(store("heatC"));return isFinite(v)&&v>=55&&v<=85&&store("heatC")!==null?v:70}
 function playSiren(){
   const c=sndCtx();if(!c)return false;
   const t=c.currentTime+0.05;
@@ -2077,8 +2078,8 @@ function renderHeat(){
   S.miners.forEach(m=>{
     const t=Number((m.info||{}).temp);
     if(!m.online||!isFinite(t)){delete S.hot[m.ip];delete S.notified["heat:"+m.ip];return}
-    if(t>=70)S.hot[m.ip]=t;
-    else if(t<68){delete S.hot[m.ip];delete S.notified["heat:"+m.ip]}
+    if(t>=heatLimit())S.hot[m.ip]=t;
+    else if(t<heatLimit()-2){delete S.hot[m.ip];delete S.notified["heat:"+m.ip]}
     else if(S.hot[m.ip]!==undefined)S.hot[m.ip]=t;
   });
   const ips=Object.keys(S.hot);
@@ -2086,11 +2087,11 @@ function renderHeat(){
   let h='<div class="wbanner"><h2>OVERHEATING</h2>';
   ips.forEach(ip=>{
     const txt=tC(S.hot[ip]).toFixed(1)+tU();
-    h+="<p>"+esc(nameOf(ip))+": ASIC at "+esc(txt)+", limit about "+esc(tC(70).toFixed(0)+tU())+"</p>";
+    h+="<p>"+esc(nameOf(ip))+": ASIC at "+esc(txt)+", alarm set at "+esc(tC(heatLimit()).toFixed(0)+tU())+"</p>";
     const key="heat:"+ip;
     if(!S.notified[key]){S.notified[key]=true;notify("Overheating",nameOf(ip)+" ASIC is at "+txt)}
   });
-  h+="<p>Lower its clock, check its fan and airflow, or power it off. This clears when the ASIC cools below "+esc(tC(68).toFixed(0)+tU())+".</p></div>";
+  h+="<p>Lower its clock, check its fan and airflow, or power it off. This clears when the ASIC cools below "+esc(tC(heatLimit()-2).toFixed(0)+tU())+".</p></div>";
   el.innerHTML=h;heatRepeat(true);
 }
 function renderPoolBanner(){
@@ -2109,12 +2110,20 @@ function renderPoolBanner(){
 }
 function openSettings(){
   const w=S.wallet||{};
-  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div></div>';
+  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div><label for="setHeat">Heat alarm temperature</label><input id="setHeat" type="range" min="55" max="80" step="1" value="'+heatLimit()+'"><p class="note" id="heatNote"></p><div class="brow"><button class="btn" id="heatTest">Play test</button><button class="btn" id="heatReset">Reset to default</button></div></div>';
+  heatNoteSync();
   setNote();
   $("#setModal").classList.add("on");document.body.style.overflow="hidden";
   $("#setClose").onclick=closeSettings;
   $("#setSave").onclick=()=>saveWallet($("#setAddr").value.trim());
   $("#setClear").onclick=()=>{$("#setAddr").value="";saveWallet("")};
+  $("#setHeat").oninput=e=>{store("heatC",e.target.value);heatNoteSync();renderHeat()};
+  $("#heatTest").onclick=()=>{if(!playSiren())say("This browser could not play sound")};
+  $("#heatReset").onclick=()=>{store("heatC","70");$("#setHeat").value=70;heatNoteSync();renderHeat()};
+}
+function heatNoteSync(){
+  const n=$("#heatNote");if(!n)return;const l=heatLimit();
+  n.textContent="The siren and red banner start when any ASIC reaches "+tC(l).toFixed(0)+tU()+" and stop once it cools to "+tC(l-2).toFixed(0)+tU()+". The default is "+tC(70).toFixed(0)+tU()+"."
 }
 function setNote(){
   const w=S.wallet||{};const n=$("#setNote");if(!n)return;
