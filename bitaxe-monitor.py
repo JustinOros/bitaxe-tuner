@@ -754,7 +754,9 @@ class TunerMgr:
         pr = ((self.load_profiles().get(ip) or {}).get("profiles") or {}).get(goal)
         if not pr:
             return "no %s profile saved for that miner" % goal
-        f, v = int(pr["f"]), int(pr["v"])
+        return self._apply(ip, int(pr["f"]), int(pr["v"]), goal)
+
+    def _apply(self, ip, f, v, goal):
         st = {"status": "applying", "goal": goal, "f": f, "v": v, "ts": time.time(), "msg": "Applying %d MHz / %d mV" % (f, v)}
         self.applies[ip] = st
 
@@ -790,6 +792,94 @@ class TunerMgr:
 
         threading.Thread(target=work, daemon=True).start()
         return None
+
+    def _busy(self, ip):
+        if ip not in self.mon.miners:
+            return "that miner is not being monitored"
+        if self.running(ip):
+            return "a tuner job is running for that miner"
+        if (self.applies.get(ip) or {}).get("status") == "applying":
+            return "a change is already being applied"
+        return None
+
+    def resolve_plan(self, ip, kind):
+        err = self._busy(ip)
+        if err:
+            return err, None
+        info = (self.mon.miners.get(ip) or {}).get("info") or {}
+        name = info.get("hostname") or ip
+        if str(info.get("ASICModel", "")) != "BM1370":
+            return "Resolve only supports BM1370 boards", None
+        f = int(info.get("frequency") or 0)
+        v = int(info.get("coreVoltage") or 0)
+        if not f or not v:
+            return "the miner did not report its clock and voltage", None
+        if kind == "fallback":
+            if not info.get("isUsingFallbackStratum"):
+                return None, {"stale": True, "text": "It is back on its main pool"}
+            return None, {"name": name, "restart": True,
+                          "text": "%s: restart so it retries its main pool. Hashing pauses for about a minute." % name}
+        if kind == "errors":
+            if float(info.get("errorPercentage") or 0) <= 1.5:
+                return None, {"stale": True, "text": "The error rate is back under 1.5 percent"}
+            if v + 20 <= 1250:
+                nf, nv = f, v + 20
+            elif f - 25 >= 400:
+                nf, nv = f - 25, v
+            else:
+                return "this miner is already at the edge of its safe range", None
+        elif kind == "temp":
+            if float(info.get("temp") or 0) < 68:
+                return None, {"stale": True, "text": "The ASIC has already cooled down"}
+            if f - 25 >= 400:
+                nf, nv = f - 25, v
+            else:
+                return "this miner is already at the edge of its safe range", None
+        else:
+            return "unknown fix", None
+        text = "%s: %d MHz / %d mV to %d MHz / %d mV. This restarts the miner, so hashing pauses for about a minute." % (name, f, v, nf, nv)
+        return None, {"name": name, "f": f, "v": v, "nf": nf, "nv": nv, "restart": False, "text": text}
+
+    def resolve(self, ip, kind, go):
+        err, plan = self.resolve_plan(ip, kind)
+        if err or not go or plan.get("stale"):
+            return err, plan
+        if plan["restart"]:
+            self._restart_only(ip)
+        else:
+            self._apply(ip, plan["nf"], plan["nv"], "resolve")
+        return None, plan
+
+    def _restart_only(self, ip):
+        st = {"status": "applying", "goal": "resolve", "msg": "Restarting", "ts": time.time()}
+        self.applies[ip] = st
+
+        def work():
+            try:
+                req = urllib.request.Request("http://%s/api/system/restart" % ip, data=b"{}", method="POST",
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=8) as r:
+                        r.read()
+                except Exception:
+                    pass
+                time.sleep(15)
+                end = time.time() + 150
+                d = None
+                while time.time() < end:
+                    d = fetch(ip, 4.0)
+                    if d is not None:
+                        break
+                    time.sleep(4)
+                if d is not None:
+                    st.update(status="done", msg="Restarted")
+                else:
+                    st.update(status="failed", msg="The miner did not come back")
+            except Exception as e:
+                st.update(status="failed", msg="Could not restart: %s" % e)
+            st["ts"] = time.time()
+
+        threading.Thread(target=work, daemon=True).start()
 
     def available(self):
         return os.path.exists(self.path)
@@ -1037,6 +1127,9 @@ def make_handler(mon, page):
                     return
                 mon.kv_set("wallet", a)
                 self.js({"ok": True})
+            elif u.path == "/api/resolve":
+                err, plan = mon.tuner.resolve(str(b.get("host", "")), str(b.get("kind", "")), bool(b.get("apply")))
+                self.js({"ok": err is None, "error": err, "plan": plan}, 200 if err is None else 400)
             elif u.path == "/api/ack":
                 self.js({"ok": mon.ack_block(str(b.get("host", "")))})
             elif u.path == "/api/remove":
@@ -2086,9 +2179,9 @@ function renderAttention(){
     else{S.down[m.ip]=0;reasons=attentionReasons(m)}
     const key=reasons.map(x=>x[0]).join("|"),prev=S.attn[m.ip]||"";
     if(!reasons.length){delete S.attn[m.ip];return}
-    if(key!==prev){S.attn[m.ip]=key;fresh.push(nameOf(m.ip)+" needs attention! ("+reasons.map(x=>x[1]).join(", ")+")")}
+    if(key!==prev){S.attn[m.ip]=key;fresh.push({text:nameOf(m.ip)+" needs attention! ("+reasons.map(x=>x[1]).join(", ")+")",ip:m.ip,kinds:reasons.map(x=>x[0]).filter(k=>k==="errors"||k==="temp"||k==="fallback")})}
   });
-  if(fresh.length){fresh.forEach(t=>notify("Miner needs attention",t));if(soundOn())playBlip()}
+  if(fresh.length){fresh.forEach(x=>notify("Miner needs attention",x.text,x.kinds.length?{ip:x.ip,kinds:x.kinds}:null));if(soundOn())playBlip()}
 }
 function heatLimit(){const v=Number(store("heatC"));return isFinite(v)&&v>=55&&v<=85&&store("heatC")!==null?v:70}
 function playSiren(){
@@ -2184,14 +2277,19 @@ function notesRender(){
   const on=deskOn();
   let h='<h3>Notifications<span style="flex:1"></span><button class="btn" id="noteClear">Clear all</button></h3>';
   if(!S.notes.length)h+='<div class="empty2">Nothing yet. Alerts for blocks, overheating, wallet mismatches and miners that need attention show up here.</div>';
-  S.notes.forEach(n=>{h+='<div class="it'+(n.read?"":" unread")+'"><span>'+esc(n.body)+'<small>'+esc(n.title)+" &middot; "+esc(noteTime(n.t))+"</small></span></div>"});
+  const lab={errors:"Fix errors",temp:"Cool down",fallback:"Retry pool"};
+  S.notes.forEach((n,i)=>{
+    let btns="";
+    if(n.act&&!n.done)n.act.kinds.forEach(k=>{btns+='<button class="btn pri" data-res="'+i+'" data-k="'+k+'">'+(n.act.kinds.length>1?lab[k]:"Resolve")+"</button>"});
+    h+='<div class="it'+(n.read?"":" unread")+'"><span>'+esc(n.body)+'<small>'+esc(n.title)+" &middot; "+esc(noteTime(n.t))+"</small>"+(n.done?"<small>"+esc(n.done)+"</small>":"")+"</span>"+btns+"</div>";
+  });
   h+='<div class="it"><span>Desktop notifications<small>Also show these as pop-ups from your browser</small></span><button class="btn '+(on?"pri":"")+'" id="noteDesk">'+(on?"On":"Off")+"</button></div>";
   $("#notePop").innerHTML=h;
 }
-function notify(t,b){
+function notify(t,b,act){
   try{
     const open=$("#notePop").classList.contains("on");
-    S.notes.unshift({t:Date.now(),title:t,body:b,read:open});S.notes=S.notes.slice(0,50);notesSave();badgeSync();if(open)notesRender();
+    S.notes.unshift({t:Date.now(),title:t,body:b,read:open,act:act||null});S.notes=S.notes.slice(0,50);notesSave();badgeSync();if(open)notesRender();
     if(deskOn())new Notification(t,{body:b});
   }catch(e){}
 }
@@ -2330,6 +2428,35 @@ async function toggleDesktop(){
   if(Notification.permission!=="granted"){const r=await Notification.requestPermission();if(r!=="granted"){bellSync();return}store("alerts","1");say("Desktop notifications on")}
   else{const on=store("alerts")==="1";store("alerts",on?"0":"1");say(on?"Desktop notifications off":"Desktop notifications on")}
   bellSync()}
+async function watchApply(n,ip,tail){
+  for(let k=0;k<40;k++){
+    await new Promise(r=>setTimeout(r,5000));
+    try{
+      const r=await fetch("/api/tuner");const d=await r.json();const ap=(d.applies||{})[ip];
+      if(ap&&ap.status!=="applying"){
+        n.done=(ap.status==="done"?ap.msg:"Failed: "+ap.msg)+tail;notesSave();
+        if($("#notePop").classList.contains("on"))notesRender();
+        notify("Resolve",nameOf(ip)+": "+n.done);return;
+      }
+    }catch(e){}
+  }
+}
+async function resolveNote(i,k){
+  const n=S.notes[i];if(!n||!n.act)return;
+  try{
+    let r=await fetch("/api/resolve",{method:"POST",body:JSON.stringify({host:n.act.ip,kind:k,apply:false})});
+    let j=await r.json();
+    if(!j.ok){say(j.error||"could not resolve");return}
+    const pl=j.plan;
+    if(pl.stale){n.done="Nothing to do: "+pl.text;notesSave();notesRender();return}
+    if(!confirm(pl.text+"\n\nApply this change?"))return;
+    r=await fetch("/api/resolve",{method:"POST",body:JSON.stringify({host:n.act.ip,kind:k,apply:true})});
+    j=await r.json();
+    if(!j.ok){say(j.error||"could not apply");return}
+    n.done="Applying, the miner is restarting";notesSave();notesRender();
+    watchApply(n,n.act.ip,pl.restart?"":". Was "+pl.f+" MHz / "+pl.v+" mV")
+  }catch(e){say("could not reach the server")}
+}
 S.notes=notesLoad();
 $("#bellBtn").onclick=e=>{
   e.stopPropagation();
@@ -2341,6 +2468,7 @@ $("#notePop").addEventListener("click",async e=>{
   e.stopPropagation();
   if(e.target.closest("#noteClear")){S.notes=[];notesSave();badgeSync();notesRender()}
   if(e.target.closest("#noteDesk")){await toggleDesktop();notesRender()}
+  const rb=e.target.closest("[data-res]");if(rb)await resolveNote(Number(rb.dataset.res),rb.dataset.k);
 });
 badgeSync();
 bellSync();
