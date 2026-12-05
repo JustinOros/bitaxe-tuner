@@ -1428,7 +1428,10 @@ html.compact #sections>.panel,html.compact #sections>.grid,html.compact #section
 .soundbtn.muted .mut{display:block}
 .soundbtn.on,.bell.on{color:var(--green);border-color:rgba(52,211,153,.55);background:rgba(52,211,153,.1)}
 .soundbtn.muted,.bell:not(.on){color:var(--orange);border-color:rgba(247,147,26,.5);background:rgba(247,147,26,.08)}
-#soundPop{right:14px}
+#soundPop,#notePop{right:14px}
+.bell{position:relative}
+.bell .bdg{position:absolute;top:-7px;right:-7px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;font-weight:800;display:none;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--bg,#0a0f1d)}
+.trashpop .it.unread{border-left:3px solid #f7931a;padding-left:8px}
 
 html.compact .ring{width:auto;height:auto;min-width:76px}
 html.compact .ring svg{display:none}
@@ -1461,7 +1464,7 @@ html.compact #sections>.sec>.grip{display:none}
     <button class="btn icon trashbtn" id="trashBtn" title="Trash: cards you removed from the dashboard" aria-label="Open trash"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span class="bdg" id="trashN">0</span></button>
     <button class="btn icon soundbtn" id="soundBtn" title="Block alert sound" aria-label="Block alert sound"><svg class="spk" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg><svg class="mut" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6"/></svg></button>
     <button class="btn icon" id="setBtn" title="Settings" aria-label="Open settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
-    <button class="btn icon bell" id="bellBtn" title="Browser alerts when a block is found" aria-label="Toggle block found alerts"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 003.4 0"/></svg></button>
+    <button class="btn icon bell" id="bellBtn" title="Notifications" aria-label="Notifications"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 003.4 0"/></svg><span class="bdg" id="bellBadge"></span></button>
     <form class="add" id="addForm"><input id="addIp" placeholder="add miner IP" autocomplete="off"><button class="btn" type="submit">Add</button></form>
     <button class="btn pri" id="scanBtn" title="Scan the network again for new miners">&#8635; Refresh</button>
     <button class="btn" id="resetLayout" title="Put cards and panels back in the default order">Reset layout</button>
@@ -1469,6 +1472,7 @@ html.compact #sections>.sec>.grip{display:none}
   <div class="tabs" id="tabs"><button data-t="monitor" class="on">Monitor</button><button data-t="tuner">Tuner</button></div>
   <div class="trashpop" id="trashPop"></div>
   <div class="trashpop" id="soundPop"></div>
+  <div class="trashpop" id="notePop"></div>
   <div class="scanbar" id="scanbar"><i id="scanfill"></i></div>
   <div class="msg" id="msg"></div>
 
@@ -1828,7 +1832,7 @@ function renderTrash(){
   const l=trashList();const pop=$("#trashPop");
   pop.innerHTML='<h3>Trash<span style="flex:1"></span>'+(l.length?'<button class="btn" id="trashAll">Restore all</button>':"")+"</h3>"+(l.length?l.map(id=>{const t=trashLabel(id);return '<div class="it"><span>'+esc(t[0])+"<small>"+esc(t[1])+'</small></span><button class="btn" data-restore="'+esc(id)+'">Restore</button></div>'}).join(""):'<div class="empty2">Nothing in the trash. Hover over a card and click the x to remove it from the dashboard.</div>');
 }
-$("#trashBtn").onclick=e=>{e.stopPropagation();const pop=$("#trashPop");$("#soundPop").classList.remove("on");pop.classList.toggle("on");if(pop.classList.contains("on"))renderTrash()};
+$("#trashBtn").onclick=e=>{e.stopPropagation();const pop=$("#trashPop");$("#soundPop").classList.remove("on");$("#notePop").classList.remove("on");pop.classList.toggle("on");if(pop.classList.contains("on"))renderTrash()};
 $("#trashPop").addEventListener("click",e=>{
   e.stopPropagation();
   const r=e.target.closest("[data-restore]");if(r){trashRestore(r.dataset.restore);return}
@@ -1918,7 +1922,7 @@ function soundSync(){
   const pop=$("#soundPop");
   pop.innerHTML='<h3>Block alert sound</h3><div class="it"><span>Sound<small>'+(on?"Plays when a block is found and again every minute until you dismiss the banner":"Muted")+'</small></span><button class="btn '+(on?"pri":"")+'" id="sndToggle">'+(on?"On":"Off")+'</button></div><div class="it"><span>Hear it first<small>Plays the alert once so you know what to expect</small></span><button class="btn" id="sndTest">Play test</button></div><div class="it"><span>Heat alarm<small>A siren that repeats every 30 seconds while any ASIC is at its temperature limit</small></span><button class="btn" id="sndHeatTest">Play test</button></div><div class="it"><span>Attention alert<small>A short chime when a miner goes offline, falls back to another pool, or has a high error rate</small></span><button class="btn" id="sndAttnTest">Play test</button></div><div class="empty2">Your browser only allows sound after you have clicked on the page once, so keep this tab open and click anywhere after loading it.</div>';
 }
-$("#soundBtn").onclick=e=>{e.stopPropagation();const pop=$("#soundPop");$("#trashPop").classList.remove("on");pop.classList.toggle("on");soundSync()};
+$("#soundBtn").onclick=e=>{e.stopPropagation();const pop=$("#soundPop");$("#trashPop").classList.remove("on");$("#notePop").classList.remove("on");pop.classList.toggle("on");soundSync()};
 $("#soundPop").addEventListener("click",e=>{
   e.stopPropagation();
   if(e.target.closest("#sndToggle")){store("sound",soundOn()?"0":"1");if(!soundOn())alertRepeat(false);soundSync();if(soundOn())playFanfare()}
@@ -1926,7 +1930,7 @@ $("#soundPop").addEventListener("click",e=>{
   if(e.target.closest("#sndHeatTest")){if(!playSiren())say("This browser could not play sound")}
   if(e.target.closest("#sndTest")){if(!playFanfare())say("This browser could not play sound");confetti()}
 });
-document.addEventListener("click",()=>{$("#soundPop").classList.remove("on");sndCtx()});
+document.addEventListener("click",()=>{$("#soundPop").classList.remove("on");$("#notePop").classList.remove("on");sndCtx()});
 document.addEventListener("keydown",()=>{sndCtx()},{once:true});
 soundSync();
 function heatColor(c){return c>=68?"#fb7185":c>=64?"#fbbf24":c>=40?"#34d399":"#22d3ee"}
@@ -2064,11 +2068,11 @@ function playBlip(){
 }
 function attentionReasons(m){
   const i=m.info||{},r=[];
-  if(i.isUsingFallbackStratum)r.push("using the fallback pool");
+  if(i.isUsingFallbackStratum)r.push(["fallback","using the fallback pool"]);
   const e=Number(i.errorPercentage);
-  if(isFinite(e)&&e>1.5)r.push("error rate "+e.toFixed(2)+"%");
+  if(isFinite(e)&&e>1.5)r.push(["errors","error rate "+e.toFixed(2)+"%"]);
   const t=Number(i.temp);
-  if(isFinite(t)&&t>=68&&t<heatLimit())r.push("ASIC "+tC(t).toFixed(1)+tU());
+  if(isFinite(t)&&t>=68&&t<heatLimit())r.push(["temp","ASIC "+tC(t).toFixed(1)+tU()]);
   return r;
 }
 function renderAttention(){
@@ -2078,11 +2082,11 @@ function renderAttention(){
     const tuning=(S.tuning||[]).includes(m.ip);
     let reasons=[];
     if(tuning){S.down[m.ip]=0}
-    else if(!m.online){S.down[m.ip]=(S.down[m.ip]||0)+1;if(S.down[m.ip]>=3)reasons=[m.info?"offline":"not answering"]}
+    else if(!m.online){S.down[m.ip]=(S.down[m.ip]||0)+1;if(S.down[m.ip]>=3)reasons=[["down",m.info?"offline":"not answering"]]}
     else{S.down[m.ip]=0;reasons=attentionReasons(m)}
-    const key=reasons.join("|"),prev=S.attn[m.ip]||"";
+    const key=reasons.map(x=>x[0]).join("|"),prev=S.attn[m.ip]||"";
     if(!reasons.length){delete S.attn[m.ip];return}
-    if(key!==prev){S.attn[m.ip]=key;fresh.push(nameOf(m.ip)+" needs attention! ("+reasons.join(", ")+")")}
+    if(key!==prev){S.attn[m.ip]=key;fresh.push(nameOf(m.ip)+" needs attention! ("+reasons.map(x=>x[1]).join(", ")+")")}
   });
   if(fresh.length){fresh.forEach(t=>notify("Miner needs attention",t));if(soundOn())playBlip()}
 }
@@ -2171,7 +2175,26 @@ function closeSettings(){$("#setModal").classList.remove("on");document.body.sty
 $("#setModal").addEventListener("click",e=>{if(e.target.id==="setModal")closeSettings()});
 $("#setBtn").onclick=openSettings;
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeSettings()});
-function notify(t,b){try{if("Notification"in window&&Notification.permission==="granted"&&store("alerts")==="1")new Notification(t,{body:b})}catch(e){}}
+function notesLoad(){try{const a=JSON.parse(store("notes")||"[]");return Array.isArray(a)?a:[]}catch(e){return[]}}
+function notesSave(){store("notes",JSON.stringify(S.notes.slice(0,50)))}
+function badgeSync(){const n=S.notes.filter(x=>!x.read).length,b=$("#bellBadge");b.textContent=n>99?"99+":String(n);b.style.display=n?"flex":"none"}
+function noteTime(ts){const d=new Date(ts),t=d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});return d.toDateString()===new Date().toDateString()?t:d.toLocaleDateString([],{month:"short",day:"numeric"})+" "+t}
+function deskOn(){return "Notification"in window&&Notification.permission==="granted"&&store("alerts")==="1"}
+function notesRender(){
+  const on=deskOn();
+  let h='<h3>Notifications<span style="flex:1"></span><button class="btn" id="noteClear">Clear all</button></h3>';
+  if(!S.notes.length)h+='<div class="empty2">Nothing yet. Alerts for blocks, overheating, wallet mismatches and miners that need attention show up here.</div>';
+  S.notes.forEach(n=>{h+='<div class="it'+(n.read?"":" unread")+'"><span>'+esc(n.body)+'<small>'+esc(n.title)+" &middot; "+esc(noteTime(n.t))+"</small></span></div>"});
+  h+='<div class="it"><span>Desktop notifications<small>Also show these as pop-ups from your browser</small></span><button class="btn '+(on?"pri":"")+'" id="noteDesk">'+(on?"On":"Off")+"</button></div>";
+  $("#notePop").innerHTML=h;
+}
+function notify(t,b){
+  try{
+    const open=$("#notePop").classList.contains("on");
+    S.notes.unshift({t:Date.now(),title:t,body:b,read:open});S.notes=S.notes.slice(0,50);notesSave();badgeSync();if(open)notesRender();
+    if(deskOn())new Notification(t,{body:b});
+  }catch(e){}
+}
 function bellSync(){const on="Notification"in window&&Notification.permission==="granted"&&store("alerts")==="1";$("#bellBtn").classList.toggle("on",on)}
 function confetti(){
   const c=$("#confetti");c.width=innerWidth;c.height=innerHeight;const ctx=c.getContext("2d");
@@ -2301,12 +2324,25 @@ function setCompact(on,save){document.documentElement.classList.toggle("compact"
 $("#viewBtn").onclick=()=>{setCompact(!document.documentElement.classList.contains("compact"),true);setTimeout(()=>{if(S.hist&&S.miners.length)renderAll();if(document.body.classList.contains("tab-tuner"))tnRender()},60)};
 $("#themeBtn").onclick=()=>{setTheme(document.documentElement.getAttribute("data-theme")==="light"?"dark":"light",true);if(S.hist&&S.miners.length)renderAll()};
 $("#blockBanner").addEventListener("click",async e=>{const b=e.target.closest("[data-ack]");if(!b)return;try{await fetch("/api/ack",{method:"POST",body:JSON.stringify({host:b.dataset.ack})})}catch(x){}tick(true)});
-$("#bellBtn").onclick=async()=>{
+async function toggleDesktop(){
   if(!("Notification"in window)){say("This browser does not support notifications");return}
   if(Notification.permission==="denied"){say("Notifications are blocked for this page in your browser settings");return}
-  if(Notification.permission!=="granted"){const r=await Notification.requestPermission();if(r!=="granted"){bellSync();return}store("alerts","1");say("Alerts on: you will get a notification when a block is found")}
-  else{const on=store("alerts")==="1";store("alerts",on?"0":"1");say(on?"Alerts off":"Alerts on: you will get a notification when a block is found")}
-  bellSync()};
+  if(Notification.permission!=="granted"){const r=await Notification.requestPermission();if(r!=="granted"){bellSync();return}store("alerts","1");say("Desktop notifications on")}
+  else{const on=store("alerts")==="1";store("alerts",on?"0":"1");say(on?"Desktop notifications off":"Desktop notifications on")}
+  bellSync()}
+S.notes=notesLoad();
+$("#bellBtn").onclick=e=>{
+  e.stopPropagation();
+  $("#soundPop").classList.remove("on");$("#trashPop").classList.remove("on");
+  const pop=$("#notePop");pop.classList.toggle("on");
+  if(pop.classList.contains("on")){notesRender();S.notes.forEach(n=>{n.read=true});notesSave();badgeSync()}
+};
+$("#notePop").addEventListener("click",async e=>{
+  e.stopPropagation();
+  if(e.target.closest("#noteClear")){S.notes=[];notesSave();badgeSync();notesRender()}
+  if(e.target.closest("#noteDesk")){await toggleDesktop();notesRender()}
+});
+badgeSync();
 bellSync();
 window.addEventListener("resize",()=>{if(S.hist&&S.miners.length)renderAll()});
 
