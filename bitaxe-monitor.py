@@ -1916,12 +1916,13 @@ function soundSync(){
   const on=soundOn();const b=$("#soundBtn");
   b.classList.toggle("on",on);b.classList.toggle("muted",!on);
   const pop=$("#soundPop");
-  pop.innerHTML='<h3>Block alert sound</h3><div class="it"><span>Sound<small>'+(on?"Plays when a block is found and again every minute until you dismiss the banner":"Muted")+'</small></span><button class="btn '+(on?"pri":"")+'" id="sndToggle">'+(on?"On":"Off")+'</button></div><div class="it"><span>Hear it first<small>Plays the alert once so you know what to expect</small></span><button class="btn" id="sndTest">Play test</button></div><div class="it"><span>Heat alarm<small>A siren that repeats every 30 seconds while any ASIC is at its temperature limit</small></span><button class="btn" id="sndHeatTest">Play test</button></div><div class="empty2">Your browser only allows sound after you have clicked on the page once, so keep this tab open and click anywhere after loading it.</div>';
+  pop.innerHTML='<h3>Block alert sound</h3><div class="it"><span>Sound<small>'+(on?"Plays when a block is found and again every minute until you dismiss the banner":"Muted")+'</small></span><button class="btn '+(on?"pri":"")+'" id="sndToggle">'+(on?"On":"Off")+'</button></div><div class="it"><span>Hear it first<small>Plays the alert once so you know what to expect</small></span><button class="btn" id="sndTest">Play test</button></div><div class="it"><span>Heat alarm<small>A siren that repeats every 30 seconds while any ASIC is at its temperature limit</small></span><button class="btn" id="sndHeatTest">Play test</button></div><div class="it"><span>Attention alert<small>A short chime when a miner goes offline, falls back to another pool, or has a high error rate</small></span><button class="btn" id="sndAttnTest">Play test</button></div><div class="empty2">Your browser only allows sound after you have clicked on the page once, so keep this tab open and click anywhere after loading it.</div>';
 }
 $("#soundBtn").onclick=e=>{e.stopPropagation();const pop=$("#soundPop");$("#trashPop").classList.remove("on");pop.classList.toggle("on");soundSync()};
 $("#soundPop").addEventListener("click",e=>{
   e.stopPropagation();
   if(e.target.closest("#sndToggle")){store("sound",soundOn()?"0":"1");if(!soundOn())alertRepeat(false);soundSync();if(soundOn())playFanfare()}
+  if(e.target.closest("#sndAttnTest")){if(!playBlip())say("This browser could not play sound")}
   if(e.target.closest("#sndHeatTest")){if(!playSiren())say("This browser could not play sound")}
   if(e.target.closest("#sndTest")){if(!playFanfare())say("This browser could not play sound");confetti()}
 });
@@ -2054,6 +2055,36 @@ function renderWalletBanner(){
   });
   h+="<p>Expected "+esc(exp)+". Open the miner's Pool page and fix it. This clears by itself once every miner matches.</p></div>";
   el.innerHTML=h;
+}
+function playBlip(){
+  const c=sndCtx();if(!c)return false;
+  const t=c.currentTime+0.05;
+  [[660,0],[880,0.14]].forEach(([f,d])=>{sndNote(c,t+d,f,0.16,0.18,"triangle")});
+  return true;
+}
+function attentionReasons(m){
+  const i=m.info||{},r=[];
+  if(i.isUsingFallbackStratum)r.push("using the fallback pool");
+  const e=Number(i.errorPercentage);
+  if(isFinite(e)&&e>1.5)r.push("error rate "+e.toFixed(2)+"%");
+  const t=Number(i.temp);
+  if(isFinite(t)&&t>=68&&t<heatLimit())r.push("ASIC "+tC(t).toFixed(1)+tU());
+  return r;
+}
+function renderAttention(){
+  S.attn=S.attn||{};S.down=S.down||{};
+  const fresh=[];
+  S.miners.forEach(m=>{
+    const tuning=(S.tuning||[]).includes(m.ip);
+    let reasons=[];
+    if(tuning){S.down[m.ip]=0}
+    else if(!m.online){S.down[m.ip]=(S.down[m.ip]||0)+1;if(S.down[m.ip]>=3)reasons=[m.info?"offline":"not answering"]}
+    else{S.down[m.ip]=0;reasons=attentionReasons(m)}
+    const key=reasons.join("|"),prev=S.attn[m.ip]||"";
+    if(!reasons.length){delete S.attn[m.ip];return}
+    if(key!==prev){S.attn[m.ip]=key;fresh.push(nameOf(m.ip)+" needs attention! ("+reasons.join(", ")+")")}
+  });
+  if(fresh.length){fresh.forEach(t=>notify("Miner needs attention",t));if(soundOn())playBlip()}
 }
 function heatLimit(){const v=Number(store("heatC"));return isFinite(v)&&v>=55&&v<=85&&store("heatC")!==null?v:70}
 function playSiren(){
@@ -2235,7 +2266,7 @@ function apply(s){
     const cg=$("#cards");
     if(!cg._ordered||cg._count!==Object.keys(S.cards).length){cg._ordered=true;cg._count=Object.keys(S.cards).length;applyOrder(cg,$$("#cards .card"),"layout:cards",e=>e.dataset.ip);makeSortable(cg,".card","layout:cards",e=>e.dataset.ip,null)}
     initSections();
-    updateKpis();renderLegend();renderWalletBanner();renderPoolBanner();renderHeat();renderBanner();renderRewards();markTrash();
+    updateKpis();renderLegend();renderWalletBanner();renderPoolBanner();renderHeat();renderAttention();renderBanner();renderRewards();markTrash();
     if(S.open){const m=S.miners.find(x=>x.ip===S.open);if(m&&$("#mFacts"))$("#mFacts").innerHTML=modalFacts(m)}
   }
   updateScanUi();
