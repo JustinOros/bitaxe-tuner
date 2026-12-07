@@ -1506,7 +1506,7 @@ html.compact #sections>.panel,html.compact #sections>.grid,html.compact #section
 .rc h4{padding-right:22px}
 .panel>.ph{padding-right:26px}
 .trashbtn{position:relative}
-.trashbtn .bdg{position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;border-radius:9px;background:var(--orange);color:#1b1200;font-size:10.5px;font-weight:800;line-height:17px;text-align:center;padding:0 4px;display:none}
+.trashbtn .bdg{position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;box-sizing:border-box;border-radius:9px;background:var(--panel2);border:1px solid var(--line);color:var(--dim);font-size:10.5px;font-weight:700;line-height:15px;text-align:center;padding:0 4px;display:none}
 .trashbtn.has .bdg{display:block}
 .trashpop{position:fixed;top:64px;right:14px;z-index:50;width:min(360px,calc(100vw - 28px));max-height:70vh;overflow:auto;background:var(--sheet);border:1px solid var(--line);border-radius:14px;padding:12px;box-shadow:0 20px 60px rgba(0,0,0,.5);display:none}
 .trashpop.on{display:block}
