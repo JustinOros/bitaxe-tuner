@@ -1066,14 +1066,18 @@ class TunerMgr:
         if cur["mode"] == fb["mode"] and cur["mode"] != "unknown":
             return "its alternate pool is also %s, so there is nothing to switch to" % cur["mode"].upper(), None
         body = {}
-        for k in list(d.keys()):
-            if k.startswith("stratum") and k != "stratumProtocol":
-                fk = "fallbackStratum" + k[len("stratum"):]
-                if fk in d and d.get(k) is not None and d.get(fk) is not None:
-                    body[k] = d[fk]
-                    body[fk] = d[k]
-        if "stratumURL" not in body or "stratumUser" not in body:
-            return "this firmware does not report both pool settings, so it cannot be switched here", None
+        pi, si = d.get("primaryPoolIndex"), d.get("secondaryPoolIndex")
+        if isinstance(pi, int) and isinstance(si, int) and not isinstance(pi, bool) and not isinstance(si, bool) and pi >= 0 and si >= 0 and pi != si:
+            body = {"primaryPoolIndex": si, "secondaryPoolIndex": pi}
+        else:
+            for k in list(d.keys()):
+                if k.startswith("stratum") and k != "stratumProtocol":
+                    fk = "fallbackStratum" + k[len("stratum"):]
+                    if fk in d and d.get(k) is not None and d.get(fk) is not None:
+                        body[k] = d[fk]
+                        body[fk] = d[k]
+            if "stratumURL" not in body or "stratumUser" not in body:
+                return "this firmware does not report both pool settings, so it cannot be switched here", None
         name = d.get("hostname") or ip
 
         def lab(c):
