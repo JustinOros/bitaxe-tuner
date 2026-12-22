@@ -1686,6 +1686,23 @@ html.compact .mtable{display:block;margin-bottom:8px;background:var(--panel);bor
 @media(max-width:940px){.mtable .c-fan{display:none}}
 @media(max-width:820px){.mtable .c-shares{display:none}}
 @media(max-width:700px){.mtable .c-ip,.mtable .c-mode{display:none}}
+.cstrip,.cfoot{display:none}
+html.compact #rewards{display:none}
+html.compact .cstrip{display:grid;grid-template-columns:repeat(var(--cn,5),minmax(0,1fr));gap:8px;margin-bottom:6px}
+html.compact .cfoot{display:block;font-size:clamp(11px,min(1.2vh,.8vw),15px);color:var(--dim);margin:0 2px 8px;line-height:1.5}
+html.compact .cfoot a{color:var(--cyan)}
+html.compact .cstrip .kpi .v{font-size:clamp(18px,min(2.4vh,1.8vw),32px)}
+html.compact .cstrip .kpi .v small{font-size:.5em}
+html.compact .cstrip .kpi .s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cstrip .pill{font-size:.55em;vertical-align:middle;margin-right:6px}
+.cstrip .ok{color:var(--green)}
+.cstrip .warn{color:var(--amber)}
+@media(max-width:1100px){html.compact .cstrip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:700px){html.compact .cstrip{grid-template-columns:repeat(2,minmax(0,1fr))}}
+html.compact .mtable table{font-size:clamp(12.5px,min(1.55vh,.95vw),22px)}
+html.compact .mtable th{font-size:clamp(10.5px,min(1.2vh,.75vw),15px)}
+html.compact .mtable td{padding-top:clamp(6px,1.1vh,16px);padding-bottom:clamp(6px,1.1vh,16px)}
+html.compact .mtable .dot{width:.7em;height:.7em}
 html.compact .kpis{grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin-bottom:8px}
 @media(max-width:1000px){html.compact .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:600px){html.compact .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -1693,7 +1710,7 @@ html.compact .kpi{padding:8px 10px;border-radius:12px}
 html.compact .kpi.sp2{padding-bottom:8px}
 html.compact .kpi canvas{display:none}
 html.compact .kpi .l{font-size:10px}
-html.compact .kpi .v{font-size:20px;margin-top:2px}
+html.compact .kpi .v{font-size:clamp(20px,min(2.6vh,1.9vw),36px);margin-top:2px}
 html.compact .kpi .v small{font-size:11px}
 html.compact .kpi .s{font-size:10.5px;min-height:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 html.compact .grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px;margin-bottom:8px}
@@ -1838,6 +1855,8 @@ html.compact #sections>.sec>.grip{display:none}
     <div class="kpis" id="kpis"></div>
     <div class="grid" id="cards"></div>
     <div class="mtable" id="mtable"><table><thead><tr id="mth"></tr></thead><tbody id="mtb"></tbody><tfoot id="mtf"></tfoot></table></div>
+    <div class="cstrip" id="cstrip"></div>
+    <div class="cfoot" id="cfoot"></div>
     <div class="panel" id="rewards"><div class="ph"><h2>Mining mode &amp; rewards</h2></div><div class="rgrid" id="rgrid"></div></div>
     <div class="panel" id="trends">
       <div class="ph">
@@ -2727,6 +2746,54 @@ function confetti(){
 }
 function poolFee(){const v=store("poolfee");if(v===null||v==="")return 2;const f=Number(v);return isFinite(f)?Math.min(100,Math.max(0,f)):2}
 function btcUsd(sats){const p=S.network&&S.network.usd;const b=(sats/1e8).toFixed(8)+" BTC";return p?b+" ($"+usdFmt(sats/1e8*p)+")":b}
+function renderStrip(){
+  if(!document.documentElement.classList.contains("compact"))return;
+  const el=$("#cstrip");if(!el)return;
+  const net=S.network||{},on=S.miners.filter(m=>m.online&&m.info),pools=S.pools||[];
+  const hs=m=>(Number(m.info.hashRate)||0)*1e9;
+  const allH=on.reduce((a,m)=>a+hs(m),0),soloH=on.filter(m=>m.pool&&m.pool.mode==="solo").reduce((a,m)=>a+hs(m),0);
+  const reward=net.reward_sats||312500000,netH=net.hashrate;
+  const T=[];
+  const tile=(l,v,sub,cls)=>'<div class="kpi"><div class="l">'+l+'</div><div class="v'+(cls?" "+cls:"")+'">'+v+'</div><div class="s">'+sub+"</div></div>";
+  const g=pools[0];
+  if(g){
+    const mode=g.mode,pc=mode==="solo"?"solo":mode==="pool"?"pooled":"unk";
+    const pill='<span class="pill '+pc+'">'+(mode==="solo"?"SOLO":mode==="pool"?"POOL":"?")+"</span>";
+    const wk=g.stats&&g.stats.workers!=null?g.stats.workers+" workers seen by the pool":g.miners.length+" miners";
+    T.push(tile("Mining",pools.length>1?pill+pools.length+" pools":pill+esc(g.host||"no pool"),pools.length>1?esc(pools.map(x=>x.host).join(", ")):esc(wk)));
+  }
+  if(netH&&allH>0){
+    const share=allH/netH;
+    if(soloH>0){
+      const sShare=soloH/netH,sDay=1-Math.exp(144*Math.log1p(-sShare)),sYear=1-Math.exp(365*144*Math.log1p(-sShare));
+      T.push(tile("Block odds","1 in "+esc(bigN(1/sDay))+"<small> per day</small>",esc(pctStr(sYear*100))+" within a year"));
+    }else T.push(tile("Share of network",esc(share.toExponential(2).replace("e-"," x 10^-")),"your hashrate vs the network"));
+    const perDay=share*144*reward;
+    T.push(tile("Average earnings",esc(satsStr(perDay))+"<small> per day</small>",esc(money(perDay*30.44))+" per month"));
+  }
+  if(netH||net.reward_sats){
+    T.push(tile("Block reward",esc((reward/1e8).toFixed(4))+"<small> BTC</small>",(net.usd?"$"+esc(usdFmt(reward/1e8*net.usd))+" &middot; BTC $"+esc(fmtN(net.usd,0)):"price not loaded")));
+  }
+  const pcs=S.miners.filter(m=>m.pool_check&&m.pool_check.pool);
+  if(pcs.length){
+    const bad=pcs.filter(m=>m.pool_check.alert);
+    T.push(bad.length?tile("Pool check",esc(bad.map(m=>nameOf(m.ip)).join(", ")),"pool sees much less than reported","warn"):tile("Pool check","All "+pcs.length+" match","pool sees what miners report","ok"));
+  }
+  if(g&&g.mode==="pool"&&netH&&allH>0){
+    const fee=poolFee(),after=allH/netH*144*reward*(1-fee/100);
+    T.push(tile("Pool estimate",(net.usd?"$"+esc(usdFmt(after*30.44/1e8*net.usd)):esc((after*30.44/1e8).toFixed(6))+"<small> BTC</small>"),"per month after a "+esc(String(fee))+"% fee"));
+  }
+  el.style.setProperty("--cn",String(Math.max(1,T.length)));
+  el.innerHTML=T.join("");
+  const f=[];
+  if(g&&g.address)f.push("Rewards go to <b>"+esc(g.address.slice(0,6)+"..."+g.address.slice(-4))+"</b>");
+  if(g&&g.page)f.push('<a href="'+esc(g.page)+'" target="_blank" rel="noopener">Pool page</a>');
+  if(g&&g.address)f.push('<a href="https://mempool.space/address/'+esc(g.address)+'" target="_blank" rel="noopener">mempool.space</a>');
+  if(net.height)f.push("Block "+esc(fmtN(net.height)));
+  if(net.difficulty)f.push("Difficulty "+esc(fmtDiff(net.difficulty)));
+  if(netH)f.push("Network "+esc(fmtH(netH)));
+  $("#cfoot").innerHTML=f.join(" &middot; ");
+}
 function renderRewards(){
   const net=S.network||{},on=S.miners.filter(m=>m.online&&m.info);
   const hs=m=>(Number(m.info.hashRate)||0)*1e9;
@@ -2792,6 +2859,7 @@ function renderRewards(){
     el.innerHTML=h.slice('<div class="rc">'.length,h.length-6);
   });
   if(!rg._ordered){rg._ordered=true;applyOrder(rg,Array.from(rg.children),"layout:rewards",e=>e.id);makeSortable(rg,".rc","layout:rewards",e=>e.id,null)}
+  renderStrip();
 }
 $("#rgrid").addEventListener("change",e=>{if(e.target.id!=="feeIn")return;const v=Number(e.target.value);store("poolfee",String(isFinite(v)?Math.min(100,Math.max(0,v)):2));e.target.blur();renderRewards()});
 function closeModal(){S.open=null;$("#modal").classList.remove("on");document.body.style.overflow=""}
@@ -2847,7 +2915,7 @@ async function addMiner(v){
   try{const r=await fetch("/api/add",{method:"POST",body:JSON.stringify({host:v})});const j=await r.json();if(j.ok){say("Added "+v);tick(true);return true}say(j.error||"could not add that address")}catch(x){say("could not reach the server")}
   return false;
 }
-function setCompact(on,save){document.documentElement.classList.toggle("compact",on);if(save)store("compact",on?"1":"0");updateTable()}
+function setCompact(on,save){document.documentElement.classList.toggle("compact",on);if(save)store("compact",on?"1":"0");updateTable();renderStrip()}
 $("#viewBtn").onclick=()=>{setCompact(!document.documentElement.classList.contains("compact"),true);setTimeout(()=>{if(S.hist&&S.miners.length)renderAll();if(document.body.classList.contains("tab-tuner"))tnRender()},60)};
 $("#themeBtn").onclick=()=>{setTheme(document.documentElement.getAttribute("data-theme")==="light"?"dark":"light",true);if(S.hist&&S.miners.length)renderAll()};
 $("#blockBanner").addEventListener("click",async e=>{const b=e.target.closest("[data-ack]");if(!b)return;try{await fetch("/api/ack",{method:"POST",body:JSON.stringify({host:b.dataset.ack})})}catch(x){}tick(true)});
