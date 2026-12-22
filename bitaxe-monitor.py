@@ -291,6 +291,7 @@ class Monitor:
         self.network = {}
         self.pool_stats = {}
         self.chain = {"blocks": {}, "ts": 0, "ok": None}
+        self.auto_t = {}
         self.pool_checks = {}
         self.pool_bad = {}
         self.scan_state = {"scanning": False, "found": 0, "done": 0, "total": 0, "last": None, "subnet": None}
@@ -349,6 +350,7 @@ class Monitor:
 
     def start(self):
         threading.Thread(target=self.poll_loop, daemon=True).start()
+        threading.Thread(target=self.auto_loop, daemon=True).start()
         if not self.offline:
             threading.Thread(target=self.net_loop, daemon=True).start()
             threading.Thread(target=self.pool_loop, daemon=True).start()
@@ -435,6 +437,107 @@ class Monitor:
         elif bc > int(prev):
             self.kv_set("blocks:" + h, bc)
             self.add_event(ts, h, "block", "block count rose from %s to %d" % (prev, bc))
+
+    def autotune_on(self):
+        return self.kv_get("autotune") != "0"
+
+    def auto_load(self, ip):
+        try:
+            d = json.loads(self.kv_get("autostate:" + ip) or "{}")
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def auto_state(self, miners):
+        out = {}
+        for m in miners:
+            i = m.get("info") or {}
+            st = self.auto_load(m["ip"])
+            pr = st.get("profile")
+            if pr:
+                out[m["ip"]] = {"pf": pr[0], "pv": pr[1], "f": i.get("frequency"), "v": i.get("coreVoltage")}
+        return {"on": self.autotune_on(), "miners": out}
+
+    def auto_loop(self):
+        while not self.stop.is_set():
+            try:
+                if self.autotune_on():
+                    self.auto_tick()
+            except Exception as e:
+                print("autotune error: %s" % e, file=sys.stderr)
+            self.stop.wait(30)
+
+    def auto_tick(self):
+        tun = getattr(self, "tuner", None)
+        if tun is None:
+            return
+        now = time.time()
+        with self.lock:
+            items = [(h, dict(m["info"]), m["online"]) for h, m in self.miners.items() if m["info"]]
+        for ip, info, online in items:
+            if not online or str(info.get("ASICModel", "")) != "BM1370":
+                continue
+            try:
+                f = int(info.get("frequency") or 0)
+                v = int(info.get("coreVoltage") or 0)
+                temp = float(info.get("temp"))
+            except (TypeError, ValueError):
+                continue
+            if not f or not v or temp <= 10:
+                continue
+            if tun._busy(ip):
+                continue
+            raw = self.kv_get("autostate:" + ip)
+            st = self.auto_load(ip)
+            cur = [f, v]
+            if cur not in [st.get("profile"), st.get("last"), st.get("pending")]:
+                st = {"profile": cur}
+                self.auto_t.pop(ip, None)
+            elif st.get("pending") == cur:
+                st["last"] = cur
+                st["pending"] = None
+            prof = st["profile"]
+            t = self.auto_t.setdefault(ip, {"hot": None, "cool": None, "err": None, "change": 0, "down": 0, "note": 0})
+            try:
+                e = float(info.get("errorPercentage"))
+            except (TypeError, ValueError):
+                e = None
+            t["hot"] = (t["hot"] or now) if temp >= 68 else None
+            t["cool"] = (t["cool"] or now) if temp < 60 else None
+            t["err"] = (t["err"] or now) if (e is not None and e > 1.5) else None
+            action = None
+            if now - t["change"] >= 180:
+                floor = max(400, int(prof[0]) - 150)
+                recent_down = now - t["down"] < 900
+                if (t["hot"] and now - t["hot"] >= 120) or (temp >= 66 and recent_down):
+                    if f - 25 >= floor:
+                        action = ("cool", f - 25, v)
+                    elif now - t["note"] > 1800:
+                        action = ("limit", f, v)
+                elif t["err"] and now - t["err"] >= 300 and temp < 66:
+                    if v + 20 <= 1250:
+                        action = ("volt", f, v + 20)
+                    elif f - 25 >= floor:
+                        action = ("errfreq", f - 25, v)
+                    elif now - t["note"] > 1800:
+                        action = ("limit", f, v)
+                elif t["cool"] and now - t["cool"] >= 1800 and not t["err"] and f < int(prof[0]) and now - t["change"] >= 600:
+                    action = ("restore", min(int(prof[0]), f + 25), v)
+            if action:
+                kind, nf, nv = action
+                detail = "%s|%d|%d|%d|%d|%.1f|%.2f" % (kind, f, v, nf, nv, temp, e or 0)
+                if kind == "limit":
+                    t["note"] = now
+                    self.add_event(int(now), ip, "autotune", detail)
+                elif tun._apply(ip, nf, nv, "autotune") is None:
+                    st["pending"] = [nf, nv]
+                    t["change"] = now
+                    if kind in ("cool", "errfreq"):
+                        t["down"] = now
+                    self.add_event(int(now), ip, "autotune", detail)
+            new = json.dumps(st)
+            if new != raw:
+                self.kv_set("autostate:" + ip, new)
 
     def chain_minutes(self):
         try:
@@ -698,6 +801,7 @@ class Monitor:
         return {"now": int(time.time()), "interval": self.interval, "scan": scan, "miners": miners,
                 "network": network, "pools": list(groups.values()), "events": events, "offline": self.offline,
                 "wallet": {"saved": self.wallet_setting(), "expected": expected, "auto": auto},
+                "autotune": self.auto_state(miners),
                 "chain": {"active": bool(self.solo_pool_targets()), "minutes": self.chain_minutes(), "ts": self.chain["ts"], "ok": self.chain["ok"]},
                 "tuning": self.tuner.tuning_ips() if getattr(self, "tuner", None) else []}
 
@@ -1217,6 +1321,9 @@ def make_handler(mon, page):
                     return
                 mon.kv_set("wallet", a)
                 self.js({"ok": True})
+            elif u.path == "/api/autotune":
+                mon.kv_set("autotune", "1" if b.get("on") else "0")
+                self.js({"ok": True})
             elif u.path == "/api/chain":
                 try:
                     mins = int(b.get("minutes"))
@@ -1533,7 +1640,7 @@ body.tab-tuner #main,body.tab-tuner #empty{display:none!important}
 
 .icon .cmp{display:none}
 .icon .exp{display:block}
-@media (max-width:1120px){.top{gap:10px;flex-wrap:nowrap}.top .brand{margin-right:4px;font-size:14px;letter-spacing:.1em;flex:0 0 auto}.brand small{display:none}.brand svg{width:26px;height:26px}.tg{gap:6px}.icon{width:34px;height:34px}.live{height:34px;padding:0 10px}.seg{height:34px}.tabs button{height:34px;padding:0 14px}}
+@media (max-width:1200px){.top{gap:10px;flex-wrap:nowrap}.top .brand{margin-right:4px;font-size:14px;letter-spacing:.1em;flex:0 0 auto}.brand small{display:none}.brand svg{width:26px;height:26px}.tg{gap:6px}.icon{width:34px;height:34px}.live{height:34px;padding:0 10px}.seg{height:34px}.tabs button{height:34px;padding:0 14px}}
 @media (max-width:900px){.top{flex-wrap:wrap}.top .sp{flex-basis:100%;height:0}}
 html.compact .icon .cmp{display:block}
 html.compact .icon .exp{display:none}
@@ -1624,7 +1731,7 @@ html.compact #sections>.panel,html.compact #sections>.grid,html.compact #section
 .soundbtn .mut{display:none}
 .soundbtn.muted .spk{display:none}
 .soundbtn.muted .mut{display:block}
-.soundbtn.on,.bell.on{color:var(--green);border-color:rgba(52,211,153,.55);background:rgba(52,211,153,.1)}
+.soundbtn.on,.bell.on,.autobtn.on{color:var(--green);border-color:rgba(52,211,153,.55);background:rgba(52,211,153,.1)}
 .soundbtn.muted{color:var(--orange);border-color:rgba(247,147,26,.5);background:rgba(247,147,26,.08)}
 #soundPop,#notePop,#sortPop{right:14px}
 #sortPop{width:min(260px,calc(100vw - 28px))}
@@ -1673,6 +1780,7 @@ html.compact #sections>.sec>.grip{display:none}
     <div class="tg">
     <button class="btn icon soundbtn" id="soundBtn" title="Block alert sound" aria-label="Block alert sound"><svg class="spk" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg><svg class="mut" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6"/></svg></button>
     <button class="btn icon bell" id="bellBtn" title="Notifications" aria-label="Notifications"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 003.4 0"/></svg><span class="bdg" id="bellBadge"></span></button>
+    <button class="btn icon autobtn" id="autoTop" title="Autotune" aria-label="Toggle Autotune"><svg viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="12" cy="3.2" r="1"/><circle cx="9" cy="13.5" r="1.2"/><circle cx="15" cy="13.5" r="1.2"/><path d="M9.5 17h5"/><path d="M2 13v3M22 13v3"/></svg></button>
     <button class="btn icon" id="setBtn" title="Settings" aria-label="Open settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
     </div>
   </div>
@@ -2002,6 +2110,7 @@ function resetLayout(){
   S.sort="name";S.sortRev=false;store("sort","name");store("sortrev","0");sortSync();S.sortAt=0;sortCards(true);
 }
 document.addEventListener("click",e=>{if(e.target.closest("#resetLayout"))resetLayout()});
+$("#autoTop").onclick=toggleAuto;
 
 const KPI_NAMES={hash:"Total hashrate",power:"Power draw",eff:"Efficiency",online:"Miners online",shares:"Shares accepted",best:"Best difficulty",blocks:"Blocks found",hot:"Hottest ASIC"};
 const BOX_NAMES={r1:"How you are mining",r2:"Reward per block",r3:"Your odds and average earnings"};
@@ -2412,7 +2521,7 @@ function renderPoolBanner(){
 }
 function openSettings(){
   const w=S.wallet||{};
-  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div><label for="setHeat">Heat alarm temperature</label><input id="setHeat" type="range" min="55" max="80" step="1" value="'+heatLimit()+'"><p class="note" id="heatNote"></p><div class="brow"><button class="btn" id="heatTest">Play test</button><button class="btn" id="heatReset">Reset to default</button></div><label for="setChain">Pool block check (solo on public-pool.io)</label><select id="setChain"><option value="5">Every 5 minutes</option><option value="10">Every 10 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option></select><p class="note" id="chainNote"></p><label for="setNewIp">Add a miner by IP address</label><form id="setAddForm" class="brow" style="margin-top:0"><input id="setNewIp" placeholder="192.168.1.100" autocomplete="off" spellcheck="false" style="flex:1;width:auto"><button class="btn pri" type="submit">Add</button></form><label>Miners and layout</label><div class="brow" style="margin-top:0"><button class="btn" type="button" id="setScan">Scan network</button><button class="btn" type="button" id="setReset">Reset layout</button></div></div>';
+  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div><label for="setHeat">Heat alarm temperature</label><input id="setHeat" type="range" min="55" max="80" step="1" value="'+heatLimit()+'"><p class="note" id="heatNote"></p><div class="brow"><button class="btn" id="heatTest">Play test</button><button class="btn" id="heatReset">Reset to default</button></div><label for="autoBtn">Autotune</label><div class="brow" style="margin-top:0"><button class="btn" type="button" id="autoBtn">On</button></div><p class="note" id="autoNote"></p><div id="autoList"></div><label for="setChain">Pool block check (solo on public-pool.io)</label><select id="setChain"><option value="5">Every 5 minutes</option><option value="10">Every 10 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option></select><p class="note" id="chainNote"></p><label for="setNewIp">Add a miner by IP address</label><form id="setAddForm" class="brow" style="margin-top:0"><input id="setNewIp" placeholder="192.168.1.100" autocomplete="off" spellcheck="false" style="flex:1;width:auto"><button class="btn pri" type="submit">Add</button></form><label>Miners and layout</label><div class="brow" style="margin-top:0"><button class="btn" type="button" id="setScan">Scan network</button><button class="btn" type="button" id="setReset">Reset layout</button></div></div>';
   heatNoteSync();
   setNote();
   $("#setModal").classList.add("on");document.body.style.overflow="hidden";
@@ -2421,6 +2530,8 @@ function openSettings(){
   $("#setClear").onclick=()=>{$("#setAddr").value="";saveWallet("")};
   $("#setHeat").oninput=e=>{store("heatC",e.target.value);heatNoteSync();renderHeat()};
   $("#heatTest").onclick=()=>{if(!playSiren())say("This browser could not play sound")};
+  autoSync();
+  $("#autoBtn").onclick=toggleAuto;
   chainSync();
   $("#setChain").onchange=async e=>{try{await fetch("/api/chain",{method:"POST",body:JSON.stringify({minutes:+e.target.value})});if(S.chain)S.chain.minutes=+e.target.value;chainSync()}catch(x){say("could not reach the server")}};
   $("#setAddForm").onsubmit=async e=>{e.preventDefault();if(await addMiner($("#setNewIp").value.trim()))$("#setNewIp").value=""};
@@ -2428,6 +2539,41 @@ function openSettings(){
   $("#setReset").onclick=()=>{resetLayout();say("Layout reset")};
   updateScanUi();
   $("#heatReset").onclick=()=>{store("heatC","70");$("#setHeat").value=70;heatNoteSync();renderHeat()};
+}
+function autoTopSync(){
+  const b=$("#autoTop");if(!b)return;const on=!(S.auto&&S.auto.on===false);
+  b.classList.toggle("on",on);b.title="Autotune is "+(on?"on":"off")+". Click to turn it "+(on?"off":"on");
+}
+async function toggleAuto(){
+  const on=!!(S.auto&&S.auto.on===false);
+  try{await fetch("/api/autotune",{method:"POST",body:JSON.stringify({on})});S.auto=Object.assign({},S.auto,{on});autoTopSync();autoSync();say("Autotune "+(on?"on":"off"))}catch(x){say("could not reach the server")}
+}
+function autoSync(){
+  autoTopSync();
+  const b=$("#autoBtn");if(!b)return;const a=S.auto||{},on=a.on!==false;
+  b.textContent=on?"On":"Off";b.classList.toggle("pri",on);
+  $("#autoNote").textContent=on?"Lowers the clock when an ASIC runs hot or throws errors, and raises it back toward its normal settings once it cools. Only BM1370 miners.":"Off. Miners keep whatever settings they have.";
+  const l=Object.keys(a.miners||{}).map(ip=>{const x=a.miners[ip],thr=Number(x.f)<Number(x.pf);return '<p class="note" style="margin:2px 0">'+esc(nameOf(ip))+": normal "+x.pf+" MHz / "+x.pv+" mV"+(thr?", running "+x.f+" MHz / "+x.v+" mV":", running at normal")+"</p>"});
+  $("#autoList").innerHTML=l.join("");
+}
+function autoText(e){
+  const p=String(e.detail||"").split("|"),k=p[0],f=p[1],nf=p[3],nv=p[4],v=p[2],t=Number(p[5]),er=Number(p[6]),n=nameOf(e.ip);
+  const T=isFinite(t)?tC(t).toFixed(1)+tU():"";
+  if(k==="cool")return n+" lowered to "+nf+" MHz (was "+f+") because the ASIC hit "+T;
+  if(k==="restore")return n+" raised back to "+nf+" MHz (was "+f+") after cooling down";
+  if(k==="volt")return n+" voltage raised to "+nv+" mV (was "+v+") because the error rate was "+er.toFixed(2)+"%";
+  if(k==="errfreq")return n+" lowered to "+nf+" MHz (was "+f+") because the error rate was "+er.toFixed(2)+"% and voltage is at its limit";
+  if(k==="limit")return n+" is at Autotune's limit ("+f+" MHz / "+v+" mV) and still needs attention, ASIC "+T+", error rate "+er.toFixed(2)+"%";
+  return "";
+}
+function autoEvents(){
+  const ev=(S.events||[]).filter(e=>e.kind==="autotune");
+  const mx=ev.reduce((a,e)=>Math.max(a,e.ts),0);
+  const raw=store("autoTs");
+  if(raw===null||raw===undefined||raw===""){store("autoTs",String(mx));return}
+  const last=Number(raw);
+  ev.filter(e=>e.ts>last).sort((a,b)=>a.ts-b.ts).forEach(e=>{const t=autoText(e);if(t)notify("Autotune",t)});
+  if(mx>last)store("autoTs",String(mx));
 }
 function chainSync(){
   const sel=$("#setChain"),n=$("#chainNote");if(!sel||!n)return;
@@ -2561,10 +2707,10 @@ $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal()})
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
 
 function apply(s){
-  if(s){S.miners=s.miners;S.scan=s.scan;S.interval=s.interval;S.network=s.network||{};S.chain=s.chain||{};S.pools=s.pools||[];S.events=s.events||[];S.offline=!!s.offline;S.tuning=s.tuning||[];S.wallet=s.wallet||{}}
+  if(s){S.miners=s.miners;S.scan=s.scan;S.interval=s.interval;S.network=s.network||{};S.chain=s.chain||{};S.auto=s.autotune||{};S.pools=s.pools||[];S.events=s.events||[];S.offline=!!s.offline;S.tuning=s.tuning||[];S.wallet=s.wallet||{}}
   const has=S.miners.length>0;
   $("#main").style.display=has?"block":"none";$("#empty").classList.toggle("on",!has);
-  if(!has){$("#emptyTxt").textContent=S.scan&&S.scan.scanning?"Scanning "+S.scan.subnet+" ("+S.scan.done+" of "+S.scan.total+" addresses checked)":""+(S.scan&&S.scan.last?"Scanned "+S.scan.subnet+" from "+S.scan.local_ip+" and no Bitaxe or AxeOS miner answered. If your miners are on another network, or a VPN is on, add one by IP address above.":"Scanning your network for Bitaxe and AxeOS miners")}
+  if(!has){$("#emptyTxt").textContent=S.scan&&S.scan.scanning?"Scanning "+S.scan.subnet+" ("+S.scan.done+" of "+S.scan.total+" addresses checked)":""+(S.scan&&S.scan.last?"Scanned "+S.scan.subnet+" from "+S.scan.local_ip+" and no Bitaxe or AxeOS miner answered. If your miners are on another network, or a VPN is on, add one by IP address in Settings.":"Scanning your network for Bitaxe and AxeOS miners")}
   if(!has)updateScanUi();
   if(has){
     if(!$(".kpi"))buildKpis();
@@ -2574,7 +2720,7 @@ function apply(s){
     if(!cg._ordered||cg._count!==Object.keys(S.cards).length){cg._ordered=true;cg._count=Object.keys(S.cards).length;applyOrder(cg,$$("#cards .card"),"layout:cards",e=>e.dataset.ip);makeSortable(cg,".card","layout:cards",e=>e.dataset.ip,null);S.sortAt=0}
     sortCards(false);
     initSections();
-    updateKpis();renderLegend();renderWalletBanner();renderPoolBanner();renderHeat();renderAttention();renderBanner();renderRewards();markTrash();
+    updateKpis();renderLegend();renderWalletBanner();renderPoolBanner();renderHeat();renderAttention();autoEvents();autoSync();renderBanner();renderRewards();markTrash();
     if(S.open){const m=S.miners.find(x=>x.ip===S.open);if(m&&$("#mFacts"))$("#mFacts").innerHTML=modalFacts(m)}
   }
   updateScanUi();
