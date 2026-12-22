@@ -22,7 +22,7 @@ INFO_KEYS = (
     "temp", "vrTemp", "power", "voltage", "current", "nominalVoltage", "fanspeed", "fanrpm",
     "sharesAccepted", "sharesRejected", "bestDiff", "bestSessionDiff", "uptimeSeconds", "wifiRSSI",
     "stratumURL", "stratumPort", "stratumUser", "fallbackStratumUser", "isUsingFallbackStratum", "poolDifficulty", "overheat_mode",
-    "stratumProtocol", "responseTime", "blockFound", "blockHeight", "networkDifficulty", "coinbaseOutputs",
+    "fallbackStratumURL", "fallbackStratumPort", "stratumProtocol", "responseTime", "blockFound", "blockHeight", "networkDifficulty", "coinbaseOutputs",
 )
 
 COLUMNS = ("hash", "temp", "vr", "power", "volt", "freq", "core", "err", "rssi", "fan", "acc", "rej")
@@ -777,6 +777,9 @@ class Monitor:
             if info:
                 c = classify_pool(info)
                 m["pool"] = c
+                fb = classify_pool({"stratumURL": info.get("fallbackStratumURL"), "stratumPort": info.get("fallbackStratumPort"),
+                                    "stratumUser": info.get("fallbackStratumUser")})
+                m["alt"] = {"mode": fb["mode"], "host": fb["host"], "port": fb["port"]} if fb["host"] else None
                 m["block"] = {
                     "count": self.effective_block(info),
                     "acked": block_count(self.kv_get("ack:" + m["ip"])),
@@ -1043,6 +1046,90 @@ class TunerMgr:
         else:
             self._apply(ip, plan["nf"], plan["nv"], "resolve")
         return None, plan
+
+    def swap_plan(self, ip):
+        err = self._busy(ip)
+        if err:
+            return err, None
+        d = fetch(ip, 6.0)
+        if d is None:
+            return "the miner did not answer", None
+        if d.get("isUsingFallbackStratum"):
+            return "the miner is on its fallback pool right now, fix that first", None
+        cur = classify_pool(d)
+        fb = classify_pool({"stratumURL": d.get("fallbackStratumURL"), "stratumPort": d.get("fallbackStratumPort"),
+                            "stratumUser": d.get("fallbackStratumUser")})
+        if not fb["host"]:
+            return "this miner has no alternate pool configured", None
+        if cur["mode"] == fb["mode"] and cur["mode"] != "unknown":
+            return "its alternate pool is also %s, so there is nothing to switch to" % cur["mode"].upper(), None
+        body = {}
+        for k in list(d.keys()):
+            if k.startswith("stratum") and k != "stratumProtocol":
+                fk = "fallbackStratum" + k[len("stratum"):]
+                if fk in d and d.get(k) is not None and d.get(fk) is not None:
+                    body[k] = d[fk]
+                    body[fk] = d[k]
+        if "stratumURL" not in body or "stratumUser" not in body:
+            return "this firmware does not report both pool settings, so it cannot be switched here", None
+        name = d.get("hostname") or ip
+
+        def lab(c):
+            return "%s (%s%s)" % (c["mode"].upper() if c["mode"] != "unknown" else "alternate pool", c["host"], ":%d" % c["port"] if c["port"] else "")
+        text = "%s: switch from %s to %s. The miner restarts, so hashing pauses for about a minute." % (name, lab(cur), lab(fb))
+        return None, {"body": body, "want_host": fb["host"], "want_port": fb["port"], "name": name,
+                      "from": cur["mode"].upper(), "to": fb["mode"].upper(), "text": text}
+
+    def swap_pool(self, ip, go):
+        err, plan = self.swap_plan(ip)
+        if err:
+            return err, None
+        pub = {"text": plan["text"], "from": plan["from"], "to": plan["to"]}
+        if not go:
+            return None, pub
+        st = {"status": "applying", "goal": "swap", "msg": "Switching pool", "ts": time.time()}
+        self.applies[ip] = st
+        body, name = plan["body"], plan["name"]
+        wh, wp = plan["want_host"], plan["want_port"]
+
+        def call(path, method, b):
+            req = urllib.request.Request("http://%s%s" % (ip, path), data=json.dumps(b).encode(), method=method,
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                r.read()
+
+        def work():
+            ok, msg = False, ""
+            try:
+                call("/api/system", "PATCH", body)
+                time.sleep(1)
+                try:
+                    call("/api/system/restart", "POST", {})
+                except Exception:
+                    pass
+                time.sleep(15)
+                end = time.time() + 150
+                d = None
+                while time.time() < end:
+                    d = fetch(ip, 4.0)
+                    if d is not None:
+                        break
+                    time.sleep(4)
+                if d is not None:
+                    c = classify_pool(d)
+                    ok = c["host"] == wh and (not wp or c["port"] == wp)
+                    if not ok:
+                        msg = "the miner did not confirm the new pool"
+                else:
+                    msg = "the miner did not come back"
+            except Exception as e:
+                msg = "could not switch: %s" % e
+            st.update(status="done" if ok else "failed", msg="Switched pool" if ok else msg, ts=time.time())
+            detail = ("ok|%s|%s|%s" % (plan["from"], plan["to"], wh)) if ok else ("fail|%s" % msg)
+            self.mon.add_event(int(time.time()), ip, "swap", detail)
+
+        threading.Thread(target=work, daemon=True).start()
+        return None, pub
 
     def _restart_only(self, ip):
         st = {"status": "applying", "goal": "resolve", "msg": "Restarting", "ts": time.time()}
@@ -1321,6 +1408,9 @@ def make_handler(mon, page):
                     return
                 mon.kv_set("wallet", a)
                 self.js({"ok": True})
+            elif u.path == "/api/swap":
+                err, plan = mon.tuner.swap_pool(str(b.get("host", "")), bool(b.get("apply")))
+                self.js({"ok": err is None, "error": err, "plan": plan}, 200 if err is None else 400)
             elif u.path == "/api/autotune":
                 mon.kv_set("autotune", "1" if b.get("on") else "0")
                 self.js({"ok": True})
@@ -1694,6 +1784,8 @@ html.compact .cfoot a{color:var(--cyan)}
 html.compact .cstrip .kpi .v{font-size:clamp(18px,min(2.4vh,1.8vw),32px)}
 html.compact .cstrip .kpi .v small{font-size:.5em}
 html.compact .cstrip .kpi .s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pill.swap,.tag.swap{cursor:pointer}
+.pill.swap:hover,.tag.swap:hover{filter:brightness(1.25)}
 .cstrip .pill{font-size:.55em;vertical-align:middle;margin-right:6px}
 .cstrip .ok{color:var(--green)}
 .cstrip .warn{color:var(--amber)}
@@ -2229,6 +2321,22 @@ function trashLabel(id){
   return[PANEL_NAMES[k]||k,"Panel"];
 }
 const MCOLS=[["st","",0,""],["name","Miner","name","l"],["ip","IP","ip","l"],["mode","Mode",0,"l"],["hash","TH/s","hash",""],["temp","ASIC","temp",""],["vr","VRM",0,""],["power","Power","power",""],["eff","J/TH","eff",""],["clk","MHz / mV",0,""],["err","Err %",0,""],["fan","Fan",0,""],["shares","Shares",0,""],["best","Best diff",0,""],["up","Uptime",0,""],["x","",0,""]];
+function swapHint(m){
+  const a=m.alt,p=m.pool;
+  if(!a||!a.host)return"No alternate pool is configured on this miner";
+  if(p&&a.mode===p.mode&&a.mode!=="unknown")return"Its alternate pool is also "+a.mode.toUpperCase()+", so there is nothing to switch to";
+  return"Click to switch to "+(a.mode==="unknown"?"the alternate pool":a.mode.toUpperCase())+" ("+a.host+(a.port?":"+a.port:"")+")";
+}
+async function swapPool(ip){
+  try{
+    const r=await fetch("/api/swap",{method:"POST",body:JSON.stringify({host:ip,apply:false})});const j=await r.json();
+    if(!j.ok){say(j.error||"could not switch pools");return}
+    if(!confirm(j.plan.text))return;
+    const r2=await fetch("/api/swap",{method:"POST",body:JSON.stringify({host:ip,apply:true})});const j2=await r2.json();
+    if(!j2.ok){say(j2.error||"could not switch pools");return}
+    say("Switching "+nameOf(ip)+" to "+j.plan.to+". This takes about a minute.");
+  }catch(x){say("could not reach the server")}
+}
 function minerState(m){
   const i=m.info||{};
   if(!m.online)return["bad",m.info?"Offline":"No answer"];
@@ -2257,7 +2365,7 @@ function updateTable(){
     c.push('<td class="c-st"><span class="dot" style="background:'+col+'" title="'+st[1]+'"></span></td>');
     c.push('<td class="c-name l nm">'+esc(i.hostname||m.ip)+"</td>");
     c.push('<td class="c-ip l">'+esc(m.ip)+"</td>");
-    c.push('<td class="c-mode l">'+(pm==="solo"?'<span class="tag solo">SOLO</span>':pm==="pool"?'<span class="tag pooled">POOL</span>':"")+"</td>");
+    c.push('<td class="c-mode l">'+(pm==="solo"?'<span class="tag swap solo" data-swap="'+esc(ip)+'" title="'+esc(swapHint(m))+'">SOLO</span>':pm==="pool"?'<span class="tag swap pooled" data-swap="'+esc(ip)+'" title="'+esc(swapHint(m))+'">POOL</span>':"")+"</td>");
     c.push('<td class="c-hash">'+(m.online?hr.toFixed(2):"-")+"</td>");
     c.push('<td class="c-temp" style="color:'+heatColor(temp)+'">'+(i.temp==null?"-":tC(temp).toFixed(1)+tU())+"</td>");
     c.push('<td class="c-vr">'+(i.vrTemp==null?"-":tC(Number(i.vrTemp)).toFixed(1)+tU())+"</td>");
@@ -2282,6 +2390,8 @@ function updateTable(){
 }
 $("#mth").addEventListener("click",e=>{const t=e.target.closest("th[data-s]");if(t)setSort(t.dataset.s)});
 $("#mtb").addEventListener("click",e=>{
+  const sw=e.target.closest("[data-swap]");
+  if(sw){e.stopPropagation();swapPool(sw.dataset.swap);return}
   const x=e.target.closest("[data-x]");
   if(x){e.stopPropagation();trashAdd("card:"+x.dataset.x);return}
   const r=e.target.closest("tr[data-ip]");if(r)openModal(r.dataset.ip);
@@ -2423,7 +2533,7 @@ soundSync();
 function heatColor(c){return c>=68?"#fb7185":c>=64?"#fbbf24":c>=40?"#34d399":"#22d3ee"}
 function updateCard(m){
   let el=S.cards[m.ip];
-  if(!el){el=document.createElement("article");el.className="card";el.draggable=true;el.dataset.ip=m.ip;el.innerHTML=CARD;el.addEventListener("click",e=>{if(e.target.closest("a"))return;openModal(m.ip)});$("#cards").appendChild(el);S.cards[m.ip]=el}
+  if(!el){el=document.createElement("article");el.className="card";el.draggable=true;el.dataset.ip=m.ip;el.innerHTML=CARD;el.addEventListener("click",e=>{if(e.target.closest("a"))return;if(e.target.closest('[data-k="mode"]')){swapPool(el.dataset.ip);return}openModal(el.dataset.ip)});$("#cards").appendChild(el);S.cards[m.ip]=el}
   const q=k=>$('[data-k="'+k+'"]',el);const i=m.info||{};
   el.classList.toggle("offline",!m.online);
   q("name").textContent=i.hostname||m.ip;q("ip").textContent=m.ip;q("ip").href="http://"+m.ip;q("model").textContent=[i.ASICModel,i.boardVersion?"board "+i.boardVersion:""].filter(Boolean).join(" ");
@@ -2435,7 +2545,7 @@ function updateCard(m){
   else{pill.textContent="MINING";pill.className="pill ok"}
   if((S.tuning||[]).includes(m.ip)){pill.textContent="TUNING";pill.className="pill warn"}
   const mp=q("mode"),pm=m.pool?m.pool.mode:"unknown";
-  mp.textContent=pm==="solo"?"SOLO":pm==="pool"?"POOL":"MODE UNKNOWN";mp.className="pill "+(pm==="solo"?"solo":pm==="pool"?"pooled":"unk");
+  mp.textContent=pm==="solo"?"SOLO":pm==="pool"?"POOL":"MODE UNKNOWN";mp.className="pill swap "+(pm==="solo"?"solo":pm==="pool"?"pooled":"unk");mp.title=swapHint(m);
   const hr=(Number(i.hashRate)||0)/1000,ex=(Number(i.expectedHashrate)||0)/1000;
   tween(q("hash"),m.online?hr:0,v=>v.toFixed(2));
   const frac=ex>0?Math.min(1.1,hr/ex)/1.1:Math.min(1,hr/2.5);
@@ -2668,6 +2778,7 @@ function autoSync(){
   $("#autoList").innerHTML=l.join("");
 }
 function autoText(e){
+  if(e.kind==="swap"){const q=String(e.detail||"").split("|");return q[0]==="ok"?nameOf(e.ip)+" switched from "+q[1]+" to "+q[2]+" ("+q[3]+")":nameOf(e.ip)+" could not switch pools: "+q[1]}
   const p=String(e.detail||"").split("|"),k=p[0],f=p[1],nf=p[3],nv=p[4],v=p[2],t=Number(p[5]),er=Number(p[6]),n=nameOf(e.ip);
   const T=isFinite(t)?tC(t).toFixed(1)+tU():"";
   if(k==="cool")return n+" lowered to "+nf+" MHz (was "+f+") because the ASIC hit "+T;
@@ -2678,7 +2789,7 @@ function autoText(e){
   return "";
 }
 function autoEvents(){
-  const ev=(S.events||[]).filter(e=>e.kind==="autotune");
+  const ev=(S.events||[]).filter(e=>e.kind==="autotune"||e.kind==="swap");
   const mx=ev.reduce((a,e)=>Math.max(a,e.ts),0);
   const raw=store("autoTs");
   if(raw===null||raw===undefined||raw===""){store("autoTs",String(mx));return}
