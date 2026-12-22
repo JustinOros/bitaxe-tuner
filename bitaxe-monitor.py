@@ -1921,14 +1921,21 @@ function markTrash(){
 }
 function trashAdd(id){const l=trashList();if(!l.includes(id)){l.push(id);trashSave(l)}markTrash();if(S.hist&&S.miners.length)renderAll()}
 function trashRestore(id){trashSave(trashList().filter(x=>x!==id));markTrash();setTimeout(()=>{if(S.hist&&S.miners.length)renderAll()},60)}
+async function trashDelete(id){
+  const ip=id.slice(5),live=S.miners.some(m=>m.ip===ip);
+  if(live&&!confirm("Stop monitoring "+nameOf(ip)+" and delete it from the trash?\n\nIts saved history stays in the database."))return;
+  if(live){try{await fetch("/api/remove",{method:"POST",body:JSON.stringify({host:ip})})}catch(e){say("could not reach the server");return}}
+  trashSave(trashList().filter(x=>x!==id));markTrash();tick(true)
+}
 function renderTrash(){
   const l=trashList();const pop=$("#trashPop");
-  pop.innerHTML='<h3>Trash<span style="flex:1"></span>'+(l.length?'<button class="btn" id="trashAll">Restore all</button>':"")+"</h3>"+(l.length?l.map(id=>{const t=trashLabel(id);return '<div class="it"><span>'+esc(t[0])+"<small>"+esc(t[1])+'</small></span><button class="btn" data-restore="'+esc(id)+'">Restore</button></div>'}).join(""):'<div class="empty2">Nothing in the trash. Hover over a card and click the x to remove it from the dashboard.</div>');
+  pop.innerHTML='<h3>Trash<span style="flex:1"></span>'+(l.length?'<button class="btn" id="trashAll">Restore all</button>':"")+"</h3>"+(l.length?l.map(id=>{const t=trashLabel(id);return '<div class="it"><span>'+esc(t[0])+"<small>"+esc(t[1])+'</small></span><button class="btn" data-restore="'+esc(id)+'">Restore</button>'+(id.startsWith("card:")?'<button class="btn" data-del="'+esc(id)+'">Delete</button>':"")+"</div>"}).join(""):'<div class="empty2">Nothing in the trash. Hover over a card and click the x to remove it from the dashboard.</div>');
 }
 $("#trashBtn").onclick=e=>{e.stopPropagation();const pop=$("#trashPop");$("#soundPop").classList.remove("on");$("#notePop").classList.remove("on");pop.classList.toggle("on");if(pop.classList.contains("on"))renderTrash()};
 $("#trashPop").addEventListener("click",e=>{
   e.stopPropagation();
   const r=e.target.closest("[data-restore]");if(r){trashRestore(r.dataset.restore);return}
+  const d=e.target.closest("[data-del]");if(d){trashDelete(d.dataset.del);return}
   if(e.target.closest("#trashAll")){trashSave([]);markTrash();setTimeout(()=>{if(S.hist&&S.miners.length)renderAll()},60)}
 });
 document.addEventListener("click",()=>$("#trashPop").classList.remove("on"));
