@@ -1247,11 +1247,12 @@ html[data-theme=light] .sheet{box-shadow:0 30px 80px rgba(40,60,130,.28)}
 body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background-image:linear-gradient(var(--gridl) 1px,transparent 1px),linear-gradient(90deg,var(--gridl) 1px,transparent 1px);background-size:46px 46px;-webkit-mask-image:radial-gradient(ellipse at 50% 0%,#000 0%,transparent 72%);mask-image:radial-gradient(ellipse at 50% 0%,#000 0%,transparent 72%)}
 .wrap{max-width:1440px;margin:0 auto;padding:18px 20px 60px}
 .top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+.top .brand{margin-right:10px}
 .brand{display:flex;align-items:center;gap:11px;font-weight:800;letter-spacing:.14em;font-size:15px}
 .brand svg{width:30px;height:30px;filter:drop-shadow(0 0 8px rgba(247,147,26,.7))}
 .brand small{display:block;font-weight:500;letter-spacing:.08em;color:var(--dim);font-size:11px;margin-top:2px}
 .sp{flex:1}
-.live{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel)}
+.live{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);height:38px;box-sizing:border-box;padding:0 14px;border:1px solid var(--line);border-radius:999px;background:var(--panel)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 rgba(52,211,153,.7);animation:pulse 1.8s infinite}
 .dot.off{background:var(--red);animation:none;box-shadow:none}
 @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(52,211,153,.6)}70%{box-shadow:0 0 0 9px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
@@ -1259,11 +1260,12 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;bac
 .btn:hover{border-color:rgba(34,211,238,.6);box-shadow:0 0 18px rgba(34,211,238,.18)}
 .btn.pri{background:linear-gradient(135deg,rgba(34,211,238,.28),rgba(167,139,250,.26));border-color:rgba(34,211,238,.45)}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
-.seg{max-width:100%;overflow-x:auto}
+.seg{max-width:100%;overflow-x:auto;height:38px;box-sizing:border-box}
+.seg button{height:100%}
 .seg button{white-space:nowrap;appearance:none;border:0;background:transparent;color:var(--dim);padding:8px 12px;font-size:12.5px;font-weight:600;cursor:pointer}
 .seg button.on{color:var(--txt);background:linear-gradient(135deg,rgba(34,211,238,.32),rgba(167,139,250,.3))}
 .add{display:flex;gap:6px}
-.icon{width:38px;height:36px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+.icon{width:38px;height:38px;padding:0;display:inline-flex;align-items:center;justify-content:center}
 .icon svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .icon .sun{display:none}
 html[data-theme=light] .icon .sun{display:block}
@@ -1390,14 +1392,14 @@ html[data-theme=light] .icon .moon{display:none}
 
 @media(max-width:560px){.kpis{grid-template-columns:repeat(2,1fr)}.kpi .v{font-size:24px}.grid{grid-template-columns:1fr}.mgrid{grid-template-columns:1fr}.cb{flex-direction:column;align-items:stretch}.ring{margin:0 auto}.add input{width:120px}.kpi .v{font-size:26px}}
 
-.tabs{display:flex;gap:6px;margin:6px 0 14px}
-.tabs button{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--dim);padding:9px 20px;border-radius:12px;font-size:14px;font-weight:700;letter-spacing:.04em;cursor:pointer;transition:.18s}
+.tabs{display:flex;gap:6px;margin:0}
+.tg{display:flex;gap:8px;align-items:center}
+.tabs button{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--dim);height:38px;padding:0 18px;border-radius:10px;font-size:13.5px;font-weight:700;letter-spacing:.04em;cursor:pointer;transition:.18s}
 .tabs button:hover{color:var(--txt);border-color:rgba(34,211,238,.5)}
 .tabs button.on{color:var(--txt);background:linear-gradient(135deg,rgba(34,211,238,.28),rgba(167,139,250,.26));border-color:rgba(34,211,238,.5)}
 #tunerView{display:none}
 body.tab-tuner #tunerView{display:block}
 body.tab-tuner #main,body.tab-tuner #empty{display:none!important}
-body.tab-tuner #resetLayout{display:none}
 .tgrid{display:grid;grid-template-columns:minmax(300px,420px) 1fr;gap:18px}
 @media(max-width:900px){.tgrid{grid-template-columns:1fr}}
 .tf label{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px}
@@ -1520,7 +1522,7 @@ html.compact #sections>.panel,html.compact #sections>.grid,html.compact #section
 .soundbtn.muted .spk{display:none}
 .soundbtn.muted .mut{display:block}
 .soundbtn.on,.bell.on{color:var(--green);border-color:rgba(52,211,153,.55);background:rgba(52,211,153,.1)}
-.soundbtn.muted,.bell:not(.on){color:var(--orange);border-color:rgba(247,147,26,.5);background:rgba(247,147,26,.08)}
+.soundbtn.muted{color:var(--orange);border-color:rgba(247,147,26,.5);background:rgba(247,147,26,.08)}
 #soundPop,#notePop,#sortPop{right:14px}
 #sortPop{width:min(260px,calc(100vw - 28px))}
 .trashpop .it.opt{cursor:pointer}
@@ -1553,21 +1555,24 @@ html.compact #sections>.sec>.grip{display:none}
       <svg viewBox="0 0 32 32"><path d="M16 2l12 7v14l-12 7L4 23V9z" fill="none" stroke="#f7931a" stroke-width="2"/><path d="M12 11h6.2a2.6 2.6 0 010 5.2H12zm0 5.2h7a2.9 2.9 0 010 5.8h-7zM14.5 9v14M17.5 9v14" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/></svg>
       <div>BITAXE MONITOR<small>live miner dashboard</small></div>
     </div>
+  <div class="tabs" id="tabs"><button data-t="monitor" class="on">Monitor</button><button data-t="tuner">Tuner</button></div>
     <div class="sp"></div>
     <div class="live"><span class="dot" id="dot"></span><span id="liveTxt">connecting</span></div>
     <div class="seg" id="unitSeg"><button data-u="F">&deg;F</button><button data-u="C">&deg;C</button></div>
+    <div class="tg">
     <button class="btn icon" id="themeBtn" title="Switch between dark and light mode" aria-label="Toggle dark or light mode"><svg class="moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
     <button class="btn icon" id="viewBtn" title="Switch between full and compact view" aria-label="Toggle full or compact view"><svg class="cmp" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg><svg class="exp" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    </div>
+    <div class="tg">
     <button class="btn icon" id="sortBtn" title="Sort miners" aria-label="Sort miners"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h6"/></svg></button>
     <button class="btn icon trashbtn" id="trashBtn" title="Trash: cards you removed from the dashboard" aria-label="Open trash"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span class="bdg" id="trashN">0</span></button>
+    </div>
+    <div class="tg">
     <button class="btn icon soundbtn" id="soundBtn" title="Block alert sound" aria-label="Block alert sound"><svg class="spk" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg><svg class="mut" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6"/></svg></button>
-    <button class="btn icon" id="setBtn" title="Settings" aria-label="Open settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
     <button class="btn icon bell" id="bellBtn" title="Notifications" aria-label="Notifications"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 003.4 0"/></svg><span class="bdg" id="bellBadge"></span></button>
-    <form class="add" id="addForm"><input id="addIp" placeholder="add miner IP" autocomplete="off"><button class="btn" type="submit">Add</button></form>
-    <button class="btn pri" id="scanBtn" title="Scan the network again for new miners">&#8635; Refresh</button>
-    <button class="btn" id="resetLayout" title="Put cards and panels back in the default order">Reset layout</button>
+    <button class="btn icon" id="setBtn" title="Settings" aria-label="Open settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
+    </div>
   </div>
-  <div class="tabs" id="tabs"><button data-t="monitor" class="on">Monitor</button><button data-t="tuner">Tuner</button></div>
   <div class="trashpop" id="trashPop"></div>
   <div class="trashpop" id="soundPop"></div>
   <div class="trashpop" id="notePop"></div>
@@ -2304,7 +2309,7 @@ function renderPoolBanner(){
 }
 function openSettings(){
   const w=S.wallet||{};
-  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div><label for="setHeat">Heat alarm temperature</label><input id="setHeat" type="range" min="55" max="80" step="1" value="'+heatLimit()+'"><p class="note" id="heatNote"></p><div class="brow"><button class="btn" id="heatTest">Play test</button><button class="btn" id="heatReset">Reset to default</button></div></div>';
+  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div><label for="setHeat">Heat alarm temperature</label><input id="setHeat" type="range" min="55" max="80" step="1" value="'+heatLimit()+'"><p class="note" id="heatNote"></p><div class="brow"><button class="btn" id="heatTest">Play test</button><button class="btn" id="heatReset">Reset to default</button></div><label for="setNewIp">Add a miner by IP address</label><form id="setAddForm" class="brow" style="margin-top:0"><input id="setNewIp" placeholder="192.168.1.100" autocomplete="off" spellcheck="false" style="flex:1;width:auto"><button class="btn pri" type="submit">Add</button></form><label>Miners and layout</label><div class="brow" style="margin-top:0"><button class="btn" type="button" id="setScan">Scan network</button><button class="btn" type="button" id="setReset">Reset layout</button></div></div>';
   heatNoteSync();
   setNote();
   $("#setModal").classList.add("on");document.body.style.overflow="hidden";
@@ -2313,6 +2318,10 @@ function openSettings(){
   $("#setClear").onclick=()=>{$("#setAddr").value="";saveWallet("")};
   $("#setHeat").oninput=e=>{store("heatC",e.target.value);heatNoteSync();renderHeat()};
   $("#heatTest").onclick=()=>{if(!playSiren())say("This browser could not play sound")};
+  $("#setAddForm").onsubmit=async e=>{e.preventDefault();if(await addMiner($("#setNewIp").value.trim()))$("#setNewIp").value=""};
+  $("#setScan").onclick=startScan;
+  $("#setReset").onclick=()=>{resetLayout();say("Layout reset")};
+  updateScanUi();
   $("#heatReset").onclick=()=>{store("heatC","70");$("#setHeat").value=70;heatNoteSync();renderHeat()};
 }
 function heatNoteSync(){
@@ -2463,8 +2472,9 @@ function updateScanUi(){
   const sc=S.scan||{};const bar=$("#scanbar"),fill=$("#scanfill");
   bar.classList.toggle("on",!!sc.scanning);
   fill.style.width=sc.total?Math.round(sc.done/sc.total*100)+"%":"0";
-  $("#scanBtn").textContent=sc.scanning?"Scanning "+(sc.total?Math.round(sc.done/sc.total*100):0)+"%":"\u21bb Refresh";
-  $("#scanBtn").disabled=!!sc.scanning;$("#scanBtn2").disabled=!!sc.scanning;
+  const sb=$("#setScan");
+  if(sb){sb.textContent=sc.scanning?"Scanning "+(sc.total?Math.round(sc.done/sc.total*100):0)+"%":"Scan network";sb.disabled=!!sc.scanning}
+  $("#scanBtn2").disabled=!!sc.scanning;
 }
 function say(t){$("#msg").textContent=t||"";if(t)setTimeout(()=>{if($("#msg").textContent===t)$("#msg").textContent=""},6000)}
 async function tick(once){
@@ -2482,9 +2492,12 @@ async function loadHist(){
 async function startScan(){
   try{const r=await fetch("/api/scan",{method:"POST",body:"{}"});const j=await r.json();if(!j.ok)say(j.error||"could not start the scan");else{S.scan={scanning:true,done:0,total:1};updateScanUi()}}catch(e){say("could not reach the server")}
 }
-$("#scanBtn").onclick=startScan;$("#scanBtn2").onclick=startScan;
-$("#addForm").onsubmit=async e=>{e.preventDefault();const v=$("#addIp").value.trim();if(!v)return;
-  try{const r=await fetch("/api/add",{method:"POST",body:JSON.stringify({host:v})});const j=await r.json();if(j.ok){$("#addIp").value="";say("Added "+v);tick(true)}else say(j.error||"could not add that address")}catch(x){say("could not reach the server")}};
+$("#scanBtn2").onclick=startScan;
+async function addMiner(v){
+  if(!v)return false;
+  try{const r=await fetch("/api/add",{method:"POST",body:JSON.stringify({host:v})});const j=await r.json();if(j.ok){say("Added "+v);tick(true);return true}say(j.error||"could not add that address")}catch(x){say("could not reach the server")}
+  return false;
+}
 function setCompact(on,save){document.documentElement.classList.toggle("compact",on);if(save)store("compact",on?"1":"0")}
 $("#viewBtn").onclick=()=>{setCompact(!document.documentElement.classList.contains("compact"),true);setTimeout(()=>{if(S.hist&&S.miners.length)renderAll();if(document.body.classList.contains("tab-tuner"))tnRender()},60)};
 $("#themeBtn").onclick=()=>{setTheme(document.documentElement.getAttribute("data-theme")==="light"?"dark":"light",true);if(S.hist&&S.miners.length)renderAll()};

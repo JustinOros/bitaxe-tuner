@@ -111,7 +111,7 @@ python3 bitaxe-monitor.py
 
 It opens in your browser at `http://127.0.0.1:8765/`. Add `--lan` to open it from your phone or another computer on your network.
 
-- Click Refresh to scan the network again after adding a miner, or type an address in the add box.
+- Open Settings (the gear button) to scan the network again or to add a miner by IP address.
 - Click a miner card for detailed charts and every stat.
 - Pick a time range from 5 minutes to 30 days. History is saved in `bitaxe-monitor.db`, so it keeps building across restarts.
 - Switch between Fahrenheit and Celsius, and between dark and light mode.
@@ -132,7 +132,7 @@ It opens in your browser at `http://127.0.0.1:8765/`. Add `--lan` to open it fro
 - Estimated pool results: a fourth box in Mining mode and rewards estimates what your current hashrate would earn on a pool that pays for every share, per day, month and year in BTC and USD, after a pool fee you can edit (default 2 percent, remembered). It also shows the solo average for comparison, so you can weigh steady small payouts against the solo lottery.
 - Sort: the sort button in the top bar orders the miner cards by Name (default), Hashrate, ASIC temperature, Efficiency, Power draw or IP address. Choosing the same option again flips the direction. Offline miners always go last. Manual keeps the order you set by dragging cards, and dragging a card switches to Manual. Reset layout goes back to Name.
 - Trash: hover over any card or panel and click the x to take it off the dashboard. The trash button in the top bar lists everything you removed, with Restore for each item and Restore all. Miner cards also have Delete, which stops monitoring that miner and clears it from the trash. This only hides it, and the miner keeps being monitored.
-- Drag any card or panel to reorder it. Your layout is remembered, and Reset layout restores the default.
+- Drag any card or panel to reorder it. Your layout is remembered, and Reset layout in Settings restores the default.
 - Tuner tab: run `bitaxe-tuner.py` from the browser. Pick a miner, a goal and a test length, preview the plan, then start. It shows live progress, a results table and chart, and the full log. Stop puts the original settings back. Each finished tune saves Balanced, Efficient and Fast profiles for that miner in `bitaxe-monitor-profiles.json`. The Profiles section shows them with an Apply button, marks the one in use, and Rebuild from saved results creates profiles from a tune you ran earlier. Keep `bitaxe-tuner.py` in the same folder as the monitor, or the tab offers to download it. There is no password, so only use `--lan` on a network you trust.
 - Options: `--port`, `--lan`, `--interval`, `--subnet`, `--no-scan`, `--no-browser`, `--max-days`, `--offline`.
 
