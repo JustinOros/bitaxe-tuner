@@ -403,6 +403,8 @@ class Monitor:
             a = self.user_address(user)
             if slot == "fallback" and not a:
                 continue
+            if slot == "main" and not a and classify_pool(info)["mode"] == "pool":
+                continue
             got = a or user.partition(".")[0]
             if got != expected:
                 out.append({"slot": slot, "address": got})
@@ -2870,7 +2872,9 @@ function renderStrip(){
     const mode=g.mode,pc=mode==="solo"?"solo":mode==="pool"?"pooled":"unk";
     const pill='<span class="pill '+pc+'">'+(mode==="solo"?"SOLO":mode==="pool"?"POOL":"?")+"</span>";
     const wk=g.stats&&g.stats.workers!=null?g.stats.workers+" workers seen by the pool":g.miners.length+" miners";
-    T.push(tile("Mining",pools.length>1?pill+pools.length+" pools":pill+esc(g.host||"no pool"),pools.length>1?esc(pools.map(x=>x.host).join(", ")):esc(wk)));
+    const pillOf=md=>'<span class="pill '+(md==="solo"?"solo":md==="pool"?"pooled":"unk")+'">'+(md==="solo"?"SOLO":md==="pool"?"POOL":"?")+"</span>";
+    const modes=[...new Set(pools.map(x=>x.mode))].map(pillOf).join("");
+    T.push(tile("Mining",pools.length>1?modes+pools.length+" pools":pill+esc(g.host||"no pool"),pools.length>1?esc(pools.map(x=>x.host).join(", ")):esc(wk)));
   }
   if(netH&&allH>0){
     const share=allH/netH;
