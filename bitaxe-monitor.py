@@ -2164,7 +2164,7 @@ function setSort(k){
   else{S.sortAt=0;sortCards(true)}
 }
 $("#sortBtn").onclick=e=>{e.stopPropagation();$("#soundPop").classList.remove("on");$("#trashPop").classList.remove("on");$("#notePop").classList.remove("on");const pop=$("#sortPop");pop.classList.toggle("on");if(pop.classList.contains("on"))sortSync()};
-$("#sortPop").addEventListener("click",e=>{e.stopPropagation();const o=e.target.closest("[data-sort]");if(o)setSort(o.dataset.sort)});
+$("#sortPop").addEventListener("click",e=>{e.stopPropagation();const o=e.target.closest("[data-sort]");if(o){setSort(o.dataset.sort);$("#sortPop").classList.remove("on")}});
 $("#cards").addEventListener("dragstart",()=>{if(S.sort!=="manual"){S.sort="manual";S.sortRev=false;store("sort","manual");store("sortrev","0");sortSync()}},true);
 sortSync();
 function trashList(){try{return JSON.parse(store("trash")||"[]")}catch(e){return[]}}
