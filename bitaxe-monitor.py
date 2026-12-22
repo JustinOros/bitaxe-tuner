@@ -1109,19 +1109,18 @@ class TunerMgr:
                     pass
                 time.sleep(15)
                 end = time.time() + 150
-                d = None
+                seen = None
                 while time.time() < end:
                     d = fetch(ip, 4.0)
                     if d is not None:
-                        break
-                    time.sleep(4)
-                if d is not None:
-                    c = classify_pool(d)
-                    ok = c["host"] == wh and (not wp or c["port"] == wp)
-                    if not ok:
-                        msg = "the miner did not confirm the new pool"
-                else:
-                    msg = "the miner did not come back"
+                        c = classify_pool(d)
+                        seen = "%s%s" % (c["host"], ":%d" % c["port"] if c["port"] else "")
+                        if c["host"] == wh and (not wp or c["port"] == wp):
+                            ok = True
+                            break
+                    time.sleep(5)
+                if not ok:
+                    msg = "the miner did not come back" if seen is None else "the miner still reports %s, expected %s%s" % (seen, wh, ":%d" % wp if wp else "")
             except Exception as e:
                 msg = "could not switch: %s" % e
             st.update(status="done" if ok else "failed", msg="Switched pool" if ok else msg, ts=time.time())
@@ -2794,7 +2793,7 @@ function autoEvents(){
   const raw=store("autoTs");
   if(raw===null||raw===undefined||raw===""){store("autoTs",String(mx));return}
   const last=Number(raw);
-  ev.filter(e=>e.ts>last).sort((a,b)=>a.ts-b.ts).forEach(e=>{const t=autoText(e);if(t)notify("Autotune",t)});
+  ev.filter(e=>e.ts>last).sort((a,b)=>a.ts-b.ts).forEach(e=>{const t=autoText(e);if(t)notify(e.kind==="swap"?"Pool switch":"Autotune",t)});
   if(mx>last)store("autoTs",String(mx));
 }
 function chainSync(){
