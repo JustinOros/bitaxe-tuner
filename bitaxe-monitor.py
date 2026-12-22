@@ -1432,6 +1432,8 @@ body.tab-tuner #main,body.tab-tuner #empty{display:none!important}
 
 .icon .cmp{display:none}
 .icon .exp{display:block}
+@media (max-width:1120px){.top{gap:10px;flex-wrap:nowrap}.top .brand{margin-right:4px;font-size:14px;letter-spacing:.1em;flex:0 0 auto}.brand small{display:none}.brand svg{width:26px;height:26px}.tg{gap:6px}.icon{width:34px;height:34px}.live{height:34px;padding:0 10px}.seg{height:34px}.tabs button{height:34px;padding:0 14px}}
+@media (max-width:900px){.top{flex-wrap:wrap}.top .sp{flex-basis:100%;height:0}}
 html.compact .icon .cmp{display:block}
 html.compact .icon .exp{display:none}
 html.compact .wrap{max-width:none;padding:8px 12px 16px}
