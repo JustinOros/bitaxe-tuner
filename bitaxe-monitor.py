@@ -1521,7 +1521,11 @@ html.compact #sections>.panel,html.compact #sections>.grid,html.compact #section
 .soundbtn.muted .mut{display:block}
 .soundbtn.on,.bell.on{color:var(--green);border-color:rgba(52,211,153,.55);background:rgba(52,211,153,.1)}
 .soundbtn.muted,.bell:not(.on){color:var(--orange);border-color:rgba(247,147,26,.5);background:rgba(247,147,26,.08)}
-#soundPop,#notePop{right:14px}
+#soundPop,#notePop,#sortPop{right:14px}
+#sortPop{width:min(260px,calc(100vw - 28px))}
+.trashpop .it.opt{cursor:pointer}
+.trashpop .it.opt.cur{color:var(--green);font-weight:700}
+.trashpop .it.opt b{font-size:15px;min-width:16px;text-align:right}
 .bell{position:relative}
 .bell .bdg{position:absolute;top:-7px;right:-7px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;font-weight:800;display:none;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--bg,#0a0f1d)}
 .trashpop .it.unread{border-left:3px solid #f7931a;padding-left:8px}
@@ -1554,6 +1558,7 @@ html.compact #sections>.sec>.grip{display:none}
     <div class="seg" id="unitSeg"><button data-u="F">&deg;F</button><button data-u="C">&deg;C</button></div>
     <button class="btn icon" id="themeBtn" title="Switch between dark and light mode" aria-label="Toggle dark or light mode"><svg class="moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
     <button class="btn icon" id="viewBtn" title="Switch between full and compact view" aria-label="Toggle full or compact view"><svg class="cmp" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg><svg class="exp" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button class="btn icon" id="sortBtn" title="Sort miners" aria-label="Sort miners"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h6"/></svg></button>
     <button class="btn icon trashbtn" id="trashBtn" title="Trash: cards you removed from the dashboard" aria-label="Open trash"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span class="bdg" id="trashN">0</span></button>
     <button class="btn icon soundbtn" id="soundBtn" title="Block alert sound" aria-label="Block alert sound"><svg class="spk" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg><svg class="mut" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6"/></svg></button>
     <button class="btn icon" id="setBtn" title="Settings" aria-label="Open settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
@@ -1566,6 +1571,7 @@ html.compact #sections>.sec>.grip{display:none}
   <div class="trashpop" id="trashPop"></div>
   <div class="trashpop" id="soundPop"></div>
   <div class="trashpop" id="notePop"></div>
+  <div class="trashpop" id="sortPop"></div>
   <div class="scanbar" id="scanbar"><i id="scanfill"></i></div>
   <div class="msg" id="msg"></div>
 
@@ -1885,12 +1891,65 @@ function resetLayout(){
   const rg=$("#rgrid");["r1","r2","r3","r4"].forEach(id=>{const e=$("#"+id,rg);if(e)rg.appendChild(e)});
   const sec=$("#sections");["kpis","cards","rewards","trends"].forEach(id=>sec.appendChild($("#"+id)));
   S.miners.forEach(m=>$("#cards").appendChild(S.cards[m.ip]));
+  S.sort="name";S.sortRev=false;store("sort","name");store("sortrev","0");sortSync();S.sortAt=0;sortCards(true);
 }
 document.addEventListener("click",e=>{if(e.target.closest("#resetLayout"))resetLayout()});
 
 const KPI_NAMES={hash:"Total hashrate",power:"Power draw",eff:"Efficiency",online:"Miners online",shares:"Shares accepted",best:"Best difficulty",blocks:"Blocks found",hot:"Hottest ASIC"};
 const BOX_NAMES={r1:"How you are mining",r2:"Reward per block",r3:"Your odds and average earnings"};
 const PANEL_NAMES={kpis:"Stat tiles",rewards:"Mining mode and rewards",trends:"Trends"};
+const SORTS=[["name","Name",1],["hash","Hashrate",-1],["temp","ASIC temperature",-1],["eff","Efficiency",1],["power","Power draw",-1],["ip","IP address",1],["manual","Manual",0]];
+S.sort=SORTS.some(x=>x[0]===store("sort"))?store("sort"):"name";
+S.sortRev=store("sortrev")==="1";
+function sortVal(m,k){
+  const i=m.info||{};
+  if(k==="name")return nameOf(m.ip).toLowerCase();
+  if(k==="ip")return m.ip.split(":")[0].split(".").reduce((a,x)=>a*256+(Number(x)||0),0);
+  if(k==="hash")return Math.round((Number(i.hashRate)||0)/50)*50;
+  if(k==="temp")return Math.round(Number(i.temp)||0);
+  if(k==="power")return Math.round(Number(i.power)||0);
+  const hr=(Number(i.hashRate)||0)/1000;
+  return hr>0?Math.round((Number(i.power)||0)/hr*10)/10:1e9;
+}
+function sortCards(force){
+  const cg=$("#cards");if(!cg||S.sort==="manual")return;
+  const k=S.sort;
+  if(!force&&(k==="hash"||k==="temp"||k==="power"||k==="eff")&&Date.now()-(S.sortAt||0)<20000)return;
+  S.sortAt=Date.now();
+  const base=SORTS.find(x=>x[0]===k)[2],dir=base*(S.sortRev?-1:1);
+  const nm=m=>nameOf(m.ip).toLowerCase();
+  const ms=S.miners.filter(m=>S.cards[m.ip]).slice().sort((a,b)=>{
+    if(!!a.online!==!!b.online)return a.online?-1:1;
+    const x=sortVal(a,k),y=sortVal(b,k);
+    let c=typeof x==="string"?x.localeCompare(y,undefined,{numeric:true}):x-y;
+    if(c)return c*dir;
+    return nm(a).localeCompare(nm(b),undefined,{numeric:true});
+  });
+  const want=ms.map(m=>m.ip),cur=Array.from(cg.children).filter(e=>e.classList.contains("card")).map(e=>e.dataset.ip);
+  if(cur.join()===want.join())return;
+  want.forEach(ip=>cg.appendChild(S.cards[ip]));
+}
+function sortSync(){
+  const pop=$("#sortPop");
+  let h="<h3>Sort miners</h3>";
+  SORTS.forEach(x=>{
+    const cur=S.sort===x[0],dir=x[2]*(S.sortRev?-1:1);
+    h+='<div class="it opt'+(cur?" cur":"")+'" data-sort="'+x[0]+'"><span>'+x[1]+"</span>"+(cur&&x[0]!=="manual"?"<b>"+(dir>0?"&uarr;":"&darr;")+"</b>":"")+"</div>";
+  });
+  pop.innerHTML=h;
+}
+function setSort(k){
+  if(k===S.sort&&k!=="manual")S.sortRev=!S.sortRev;
+  else{S.sort=k;S.sortRev=false}
+  store("sort",S.sort);store("sortrev",S.sortRev?"1":"0");
+  sortSync();
+  if(S.sort==="manual")applyOrder($("#cards"),$$("#cards .card"),"layout:cards",e=>e.dataset.ip);
+  else{S.sortAt=0;sortCards(true)}
+}
+$("#sortBtn").onclick=e=>{e.stopPropagation();$("#soundPop").classList.remove("on");$("#trashPop").classList.remove("on");$("#notePop").classList.remove("on");const pop=$("#sortPop");pop.classList.toggle("on");if(pop.classList.contains("on"))sortSync()};
+$("#sortPop").addEventListener("click",e=>{e.stopPropagation();const o=e.target.closest("[data-sort]");if(o)setSort(o.dataset.sort)});
+$("#cards").addEventListener("dragstart",()=>{if(S.sort!=="manual"){S.sort="manual";S.sortRev=false;store("sort","manual");store("sortrev","0");sortSync()}},true);
+sortSync();
 function trashList(){try{return JSON.parse(store("trash")||"[]")}catch(e){return[]}}
 function trashSave(l){store("trash",JSON.stringify(l))}
 function trashLabel(id){
@@ -1931,7 +1990,7 @@ function renderTrash(){
   const l=trashList();const pop=$("#trashPop");
   pop.innerHTML='<h3>Trash<span style="flex:1"></span>'+(l.length?'<button class="btn" id="trashAll">Restore all</button>':"")+"</h3>"+(l.length?l.map(id=>{const t=trashLabel(id);return '<div class="it"><span>'+esc(t[0])+"<small>"+esc(t[1])+'</small></span><button class="btn" data-restore="'+esc(id)+'">Restore</button>'+(id.startsWith("card:")?'<button class="btn" data-del="'+esc(id)+'">Delete</button>':"")+"</div>"}).join(""):'<div class="empty2">Nothing in the trash. Hover over a card and click the x to remove it from the dashboard.</div>');
 }
-$("#trashBtn").onclick=e=>{e.stopPropagation();const pop=$("#trashPop");$("#soundPop").classList.remove("on");$("#notePop").classList.remove("on");pop.classList.toggle("on");if(pop.classList.contains("on"))renderTrash()};
+$("#trashBtn").onclick=e=>{e.stopPropagation();const pop=$("#trashPop");$("#soundPop").classList.remove("on");$("#notePop").classList.remove("on");$("#sortPop").classList.remove("on");pop.classList.toggle("on");if(pop.classList.contains("on"))renderTrash()};
 $("#trashPop").addEventListener("click",e=>{
   e.stopPropagation();
   const r=e.target.closest("[data-restore]");if(r){trashRestore(r.dataset.restore);return}
@@ -2022,7 +2081,7 @@ function soundSync(){
   const pop=$("#soundPop");
   pop.innerHTML='<h3>Block alert sound</h3><div class="it"><span>Sound<small>'+(on?"Plays when a block is found and again every minute until you dismiss the banner":"Muted")+'</small></span><button class="btn '+(on?"pri":"")+'" id="sndToggle">'+(on?"On":"Off")+'</button></div><div class="it"><span>Hear it first<small>Plays the alert once so you know what to expect</small></span><button class="btn" id="sndTest">Play test</button></div><div class="it"><span>Heat alarm<small>A siren that repeats every 30 seconds while any ASIC is at its temperature limit</small></span><button class="btn" id="sndHeatTest">Play test</button></div><div class="it"><span>Attention alert<small>A short chime when a miner goes offline, falls back to another pool, or has a high error rate</small></span><button class="btn" id="sndAttnTest">Play test</button></div><div class="empty2">Your browser only allows sound after you have clicked on the page once, so keep this tab open and click anywhere after loading it.</div>';
 }
-$("#soundBtn").onclick=e=>{e.stopPropagation();const pop=$("#soundPop");$("#trashPop").classList.remove("on");$("#notePop").classList.remove("on");pop.classList.toggle("on");soundSync()};
+$("#soundBtn").onclick=e=>{e.stopPropagation();const pop=$("#soundPop");$("#trashPop").classList.remove("on");$("#notePop").classList.remove("on");$("#sortPop").classList.remove("on");pop.classList.toggle("on");soundSync()};
 $("#soundPop").addEventListener("click",e=>{
   e.stopPropagation();
   if(e.target.closest("#sndToggle")){store("sound",soundOn()?"0":"1");if(!soundOn())alertRepeat(false);soundSync();if(soundOn())playFanfare()}
@@ -2030,7 +2089,7 @@ $("#soundPop").addEventListener("click",e=>{
   if(e.target.closest("#sndHeatTest")){if(!playSiren())say("This browser could not play sound")}
   if(e.target.closest("#sndTest")){if(!playFanfare())say("This browser could not play sound");confetti()}
 });
-document.addEventListener("click",()=>{$("#soundPop").classList.remove("on");$("#notePop").classList.remove("on");sndCtx()});
+document.addEventListener("click",()=>{$("#soundPop").classList.remove("on");$("#notePop").classList.remove("on");$("#sortPop").classList.remove("on");sndCtx()});
 document.addEventListener("keydown",()=>{sndCtx()},{once:true});
 soundSync();
 function heatColor(c){return c>=68?"#fb7185":c>=64?"#fbbf24":c>=40?"#34d399":"#22d3ee"}
@@ -2392,7 +2451,8 @@ function apply(s){
     Object.keys(S.cards).forEach(ip=>{if(!S.miners.find(m=>m.ip===ip)){S.cards[ip].remove();delete S.cards[ip]}});
     S.miners.forEach(updateCard);
     const cg=$("#cards");
-    if(!cg._ordered||cg._count!==Object.keys(S.cards).length){cg._ordered=true;cg._count=Object.keys(S.cards).length;applyOrder(cg,$$("#cards .card"),"layout:cards",e=>e.dataset.ip);makeSortable(cg,".card","layout:cards",e=>e.dataset.ip,null)}
+    if(!cg._ordered||cg._count!==Object.keys(S.cards).length){cg._ordered=true;cg._count=Object.keys(S.cards).length;applyOrder(cg,$$("#cards .card"),"layout:cards",e=>e.dataset.ip);makeSortable(cg,".card","layout:cards",e=>e.dataset.ip,null);S.sortAt=0}
+    sortCards(false);
     initSections();
     updateKpis();renderLegend();renderWalletBanner();renderPoolBanner();renderHeat();renderAttention();renderBanner();renderRewards();markTrash();
     if(S.open){const m=S.miners.find(x=>x.ip===S.open);if(m&&$("#mFacts"))$("#mFacts").innerHTML=modalFacts(m)}
@@ -2467,7 +2527,7 @@ async function resolveNote(i,k){
 S.notes=notesLoad();
 $("#bellBtn").onclick=e=>{
   e.stopPropagation();
-  $("#soundPop").classList.remove("on");$("#trashPop").classList.remove("on");
+  $("#soundPop").classList.remove("on");$("#trashPop").classList.remove("on");$("#sortPop").classList.remove("on");
   const pop=$("#notePop");pop.classList.toggle("on");
   if(pop.classList.contains("on")){notesRender();S.notes.forEach(n=>{n.read=true});notesSave();badgeSync()}
 };
