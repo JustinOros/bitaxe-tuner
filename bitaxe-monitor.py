@@ -1659,6 +1659,33 @@ html.compact .tabs button{padding:5px 14px;font-size:13px}
 html.compact .panel{padding:10px 12px;margin-bottom:8px;border-radius:14px}
 html.compact .ph{margin-bottom:6px;gap:8px}
 html.compact .ph h2{font-size:12px}
+.mtable{display:none}
+html.compact #cards{display:none}
+html.compact .mtable{display:block;margin-bottom:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.mtable table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+.mtable th{position:sticky;top:0;background:var(--panel2);color:var(--dim);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;text-align:right;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap;user-select:none}
+.mtable th.s{cursor:pointer}
+.mtable th.s:hover,.mtable th.cur{color:var(--txt)}
+.mtable td{padding:6px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+.mtable th.l,.mtable td.l{text-align:left}
+.mtable tbody tr{cursor:pointer}
+.mtable tbody tr:hover{background:var(--panel2)}
+.mtable tbody tr.off{opacity:.55}
+.mtable tfoot td{font-weight:800;background:var(--panel2);border-bottom:0}
+.mtable .dot{display:inline-block;width:9px;height:9px;border-radius:50%;vertical-align:middle}
+.mtable .nm{font-weight:700}
+.mtable .thr{color:var(--amber)}
+.mtable .xrow{appearance:none;border:0;background:transparent;color:var(--dim);font-size:15px;line-height:1;cursor:pointer;padding:0 4px}
+.mtable .xrow:hover{color:var(--red)}
+.mtable .tag{font-size:10px;font-weight:700;letter-spacing:.06em;padding:2px 7px;border-radius:999px;border:1px solid var(--line)}
+.mtable .tag.solo{color:#f7931a;border-color:rgba(247,147,26,.5)}
+.mtable .tag.pooled{color:#60a5fa;border-color:rgba(96,165,250,.5)}
+@media(max-width:1300px){.mtable .c-best{display:none}}
+@media(max-width:1180px){.mtable .c-up{display:none}}
+@media(max-width:1060px){.mtable .c-vr{display:none}}
+@media(max-width:940px){.mtable .c-fan{display:none}}
+@media(max-width:820px){.mtable .c-shares{display:none}}
+@media(max-width:700px){.mtable .c-ip,.mtable .c-mode{display:none}}
 html.compact .kpis{grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin-bottom:8px}
 @media(max-width:1000px){html.compact .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:600px){html.compact .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -1810,6 +1837,7 @@ html.compact #sections>.sec>.grip{display:none}
     <div id="sections">
     <div class="kpis" id="kpis"></div>
     <div class="grid" id="cards"></div>
+    <div class="mtable" id="mtable"><table><thead><tr id="mth"></tr></thead><tbody id="mtb"></tbody><tfoot id="mtf"></tfoot></table></div>
     <div class="panel" id="rewards"><div class="ph"><h2>Mining mode &amp; rewards</h2></div><div class="rgrid" id="rgrid"></div></div>
     <div class="panel" id="trends">
       <div class="ph">
@@ -2166,6 +2194,7 @@ function setSort(k){
   sortSync();
   if(S.sort==="manual")applyOrder($("#cards"),$$("#cards .card"),"layout:cards",e=>e.dataset.ip);
   else{S.sortAt=0;sortCards(true)}
+  updateTable();
 }
 $("#sortBtn").onclick=e=>{e.stopPropagation();$("#soundPop").classList.remove("on");$("#trashPop").classList.remove("on");$("#notePop").classList.remove("on");const pop=$("#sortPop");pop.classList.toggle("on");if(pop.classList.contains("on"))sortSync()};
 $("#sortPop").addEventListener("click",e=>{e.stopPropagation();const o=e.target.closest("[data-sort]");if(o){setSort(o.dataset.sort);$("#sortPop").classList.remove("on")}});
@@ -2180,6 +2209,64 @@ function trashLabel(id){
   if(t==="box")return[BOX_NAMES[k]||k,"Rewards box"];
   return[PANEL_NAMES[k]||k,"Panel"];
 }
+const MCOLS=[["st","",0,""],["name","Miner","name","l"],["ip","IP","ip","l"],["mode","Mode",0,"l"],["hash","TH/s","hash",""],["temp","ASIC","temp",""],["vr","VRM",0,""],["power","Power","power",""],["eff","J/TH","eff",""],["clk","MHz / mV",0,""],["err","Err %",0,""],["fan","Fan",0,""],["shares","Shares",0,""],["best","Best diff",0,""],["up","Uptime",0,""],["x","",0,""]];
+function minerState(m){
+  const i=m.info||{};
+  if(!m.online)return["bad",m.info?"Offline":"No answer"];
+  if((S.tuning||[]).includes(m.ip))return["warn","Tuning"];
+  if(m.block&&m.block.count>0)return["ok","Block found"];
+  if(i.isUsingFallbackStratum)return["warn","Fallback pool"];
+  if(Number(i.errorPercentage)>1.5||Number(i.temp)>=68)return["warn","Needs attention"];
+  return["ok","Mining"];
+}
+function updateTable(){
+  if(!document.documentElement.classList.contains("compact"))return;
+  const th=$("#mth");if(!th)return;
+  const dir=(SORTS.find(x=>x[0]===S.sort)||[0,0,1])[2]*(S.sortRev?-1:1);
+  th.innerHTML=MCOLS.map(c=>'<th class="c-'+c[0]+(c[3]?" "+c[3]:"")+(c[2]?" s":"")+(c[2]&&c[2]===S.sort?" cur":"")+'"'+(c[2]?' data-s="'+c[2]+'"':"")+">"+c[1]+(c[2]&&c[2]===S.sort?" "+(dir>0?"&uarr;":"&darr;"):"")+"</th>").join("");
+  const tl=trashList(),by={};S.miners.forEach(m=>by[m.ip]=m);
+  const order=$$("#cards .card").map(e=>e.dataset.ip).filter(ip=>by[ip]&&!tl.includes("card:"+ip));
+  let H=0,P=0,A=0,R=0,mx=0,on=0;
+  const rows=order.map(ip=>{
+    const m=by[ip],i=m.info||{},st=minerState(m),hr=(Number(i.hashRate)||0)/1000,pw=Number(i.power),temp=Number(i.temp)||0;
+    if(m.online){H+=hr;if(isFinite(pw))P+=pw;on++;if(temp>mx)mx=temp}
+    A+=Number(i.sharesAccepted)||0;R+=Number(i.sharesRejected)||0;
+    const pm=m.pool?m.pool.mode:"unknown",er=Number(i.errorPercentage);
+    const au=((S.auto||{}).miners||{})[ip],thr=au&&Number(au.pf)>Number(i.frequency);
+    const col={"bad":"#fb7185","warn":"#fbbf24","ok":"#34d399"}[st[0]];
+    const c=[];
+    c.push('<td class="c-st"><span class="dot" style="background:'+col+'" title="'+st[1]+'"></span></td>');
+    c.push('<td class="c-name l nm">'+esc(i.hostname||m.ip)+"</td>");
+    c.push('<td class="c-ip l">'+esc(m.ip)+"</td>");
+    c.push('<td class="c-mode l">'+(pm==="solo"?'<span class="tag solo">SOLO</span>':pm==="pool"?'<span class="tag pooled">POOL</span>':"")+"</td>");
+    c.push('<td class="c-hash">'+(m.online?hr.toFixed(2):"-")+"</td>");
+    c.push('<td class="c-temp" style="color:'+heatColor(temp)+'">'+(i.temp==null?"-":tC(temp).toFixed(1)+tU())+"</td>");
+    c.push('<td class="c-vr">'+(i.vrTemp==null?"-":tC(Number(i.vrTemp)).toFixed(1)+tU())+"</td>");
+    c.push('<td class="c-power">'+(i.power==null?"-":pw.toFixed(1)+" W")+"</td>");
+    c.push('<td class="c-eff">'+(hr>0&&i.power!=null?(pw/hr).toFixed(2):"-")+"</td>");
+    c.push('<td class="c-clk">'+(i.frequency==null?"-":(thr?'<span class="thr" title="Autotune lowered this from '+esc(String(au.pf))+' MHz">'+fmtN(i.frequency)+" ("+esc(String(au.pf))+")</span>":fmtN(i.frequency))+" / "+fmtN(i.coreVoltage))+"</td>");
+    c.push('<td class="c-err" style="color:'+(er>1.5?"#fb7185":er>0.5?"#fbbf24":"")+'">'+(i.errorPercentage==null?"-":er.toFixed(2)+"%")+"</td>");
+    c.push('<td class="c-fan">'+(i.fanspeed==null?"-":Math.round(Number(i.fanspeed))+"%")+"</td>");
+    c.push('<td class="c-shares">'+(i.sharesAccepted==null?"-":fmtN(i.sharesAccepted)+(Number(i.sharesRejected)?" / "+fmtN(i.sharesRejected):""))+"</td>");
+    c.push('<td class="c-best">'+fmtDiff(i.bestDiff)+"</td>");
+    c.push('<td class="c-up">'+(i.uptimeSeconds==null?"-":dur(i.uptimeSeconds))+"</td>");
+    c.push('<td class="c-x"><button class="xrow" type="button" data-x="'+esc(ip)+'" title="Move to trash" aria-label="Move to trash">\u00d7</button></td>');
+    return '<tr data-ip="'+esc(ip)+'"'+(m.online?"":' class="off"')+">"+c.join("")+"</tr>";
+  });
+  $("#mtb").innerHTML=rows.join("");
+  const f=[];
+  f.push('<td class="c-st"></td>','<td class="c-name l">Total</td>','<td class="c-ip l"></td>','<td class="c-mode l"></td>');
+  f.push('<td class="c-hash">'+H.toFixed(2)+"</td>",'<td class="c-temp" style="color:'+heatColor(mx)+'">'+(mx?tC(mx).toFixed(1)+tU():"-")+"</td>",'<td class="c-vr"></td>');
+  f.push('<td class="c-power">'+P.toFixed(1)+" W</td>",'<td class="c-eff">'+(H>0?(P/H).toFixed(2):"-")+"</td>",'<td class="c-clk"></td>','<td class="c-err"></td>','<td class="c-fan"></td>');
+  f.push('<td class="c-shares">'+fmtN(A)+(R?" / "+fmtN(R):"")+"</td>",'<td class="c-best"></td>','<td class="c-up">'+on+" / "+order.length+" online</td>",'<td class="c-x"></td>');
+  $("#mtf").innerHTML="<tr>"+f.join("")+"</tr>";
+}
+$("#mth").addEventListener("click",e=>{const t=e.target.closest("th[data-s]");if(t)setSort(t.dataset.s)});
+$("#mtb").addEventListener("click",e=>{
+  const x=e.target.closest("[data-x]");
+  if(x){e.stopPropagation();trashAdd("card:"+x.dataset.x);return}
+  const r=e.target.closest("tr[data-ip]");if(r)openModal(r.dataset.ip);
+});
 function markTrash(){
   const tag=(el,id)=>{
     el.dataset.tid=id;
@@ -2198,6 +2285,7 @@ function markTrash(){
   $$("[data-tid]").forEach(e=>e.classList.toggle("trashed",tl.includes(e.dataset.tid)));
   const n=tl.length;$("#trashN").textContent=n;$("#trashBtn").classList.toggle("has",n>0);
   if($("#trashPop").classList.contains("on"))renderTrash();
+  updateTable();
 }
 function trashAdd(id){const l=trashList();if(!l.includes(id)){l.push(id);trashSave(l)}markTrash();if(S.hist&&S.miners.length)renderAll()}
 function trashRestore(id){trashSave(trashList().filter(x=>x!==id));markTrash();setTimeout(()=>{if(S.hist&&S.miners.length)renderAll()},60)}
@@ -2759,7 +2847,7 @@ async function addMiner(v){
   try{const r=await fetch("/api/add",{method:"POST",body:JSON.stringify({host:v})});const j=await r.json();if(j.ok){say("Added "+v);tick(true);return true}say(j.error||"could not add that address")}catch(x){say("could not reach the server")}
   return false;
 }
-function setCompact(on,save){document.documentElement.classList.toggle("compact",on);if(save)store("compact",on?"1":"0")}
+function setCompact(on,save){document.documentElement.classList.toggle("compact",on);if(save)store("compact",on?"1":"0");updateTable()}
 $("#viewBtn").onclick=()=>{setCompact(!document.documentElement.classList.contains("compact"),true);setTimeout(()=>{if(S.hist&&S.miners.length)renderAll();if(document.body.classList.contains("tab-tuner"))tnRender()},60)};
 $("#themeBtn").onclick=()=>{setTheme(document.documentElement.getAttribute("data-theme")==="light"?"dark":"light",true);if(S.hist&&S.miners.length)renderAll()};
 $("#blockBanner").addEventListener("click",async e=>{const b=e.target.closest("[data-ack]");if(!b)return;try{await fetch("/api/ack",{method:"POST",body:JSON.stringify({host:b.dataset.ack})})}catch(x){}tick(true)});
