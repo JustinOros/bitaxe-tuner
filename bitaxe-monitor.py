@@ -1483,14 +1483,16 @@ html[data-theme=light] .icon .moon{display:none}
 .scanbar.on{opacity:1}
 .scanbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--cyan),var(--violet));transition:width .25s}
 .msg{font-size:12.5px;color:var(--amber);min-height:16px;margin:-8px 0 8px}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:14px}
+.kpis{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:12px;margin-bottom:14px}
 .kpi{position:relative;overflow:hidden;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 15px 10px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
 .kpi .l{font-size:11px;letter-spacing:.11em;text-transform:uppercase;color:var(--dim);font-weight:700}
-.kpi .v{font-size:30px;font-weight:800;margin-top:5px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.kpi .v{font-size:clamp(20px,2vw,30px);font-weight:800;margin-top:5px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .kpi .v small{font-size:13px;color:var(--dim);font-weight:600;margin-left:4px}
-.kpi .s{font-size:12px;color:var(--dim);margin-top:2px;min-height:16px}
+.kpi .s{font-size:12px;color:var(--dim);margin-top:2px;min-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .kpi.sp2{padding-bottom:50px}
 .kpi canvas{position:absolute;left:0;right:0;bottom:0;width:100%;height:42px;opacity:.9;pointer-events:none}
+@media(max-width:1380px){.kpis{grid-template-columns:repeat(4,minmax(0,1fr))}.kpi .v{font-size:30px}}
+@media(max-width:760px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi .v{font-size:26px}}
 .kpi.hero .v{background:var(--hero);-webkit-background-clip:text;background-clip:text;color:transparent}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);margin-bottom:14px}
 .ph{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
@@ -1657,7 +1659,9 @@ html.compact .tabs button{padding:5px 14px;font-size:13px}
 html.compact .panel{padding:10px 12px;margin-bottom:8px;border-radius:14px}
 html.compact .ph{margin-bottom:6px;gap:8px}
 html.compact .ph h2{font-size:12px}
-html.compact .kpis{grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:8px}
+html.compact .kpis{grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin-bottom:8px}
+@media(max-width:1000px){html.compact .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:600px){html.compact .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 html.compact .kpi{padding:8px 10px;border-radius:12px}
 html.compact .kpi.sp2{padding-bottom:8px}
 html.compact .kpi canvas{display:none}
