@@ -2466,7 +2466,7 @@ $("#bellBtn").onclick=e=>{
 };
 $("#notePop").addEventListener("click",async e=>{
   e.stopPropagation();
-  if(e.target.closest("#noteClear")){S.notes=[];notesSave();badgeSync();notesRender()}
+  if(e.target.closest("#noteClear")){S.notes=[];notesSave();badgeSync();notesRender();$("#notePop").classList.remove("on")}
   if(e.target.closest("#noteDesk")){await toggleDesktop();notesRender()}
   const rb=e.target.closest("[data-res]");if(rb)await resolveNote(Number(rb.dataset.res),rb.dataset.k);
 });
