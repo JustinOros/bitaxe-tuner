@@ -243,6 +243,18 @@ def fetch_pool_stats(kind, host, addr):
     return None
 
 
+def fetch_pool_blocks():
+    d = get_json("https://public-pool.io:40557/api/info", 15)
+    out = {}
+    for b in d.get("blockData") or []:
+        if not isinstance(b, dict):
+            continue
+        a = str(b.get("minerAddress") or "")
+        if a:
+            out.setdefault(a, {})[str(b.get("height"))] = str(b.get("worker") or "")
+    return out
+
+
 def block_count(v):
     if v is True:
         return 1
@@ -278,6 +290,7 @@ class Monitor:
         self.offline = args.offline
         self.network = {}
         self.pool_stats = {}
+        self.chain = {"blocks": {}, "ts": 0, "ok": None}
         self.pool_checks = {}
         self.pool_bad = {}
         self.scan_state = {"scanning": False, "found": 0, "done": 0, "total": 0, "last": None, "subnet": None}
@@ -339,6 +352,7 @@ class Monitor:
         if not self.offline:
             threading.Thread(target=self.net_loop, daemon=True).start()
             threading.Thread(target=self.pool_loop, daemon=True).start()
+            threading.Thread(target=self.chain_loop, daemon=True).start()
 
     def kv_get(self, k):
         with self.dblock:
@@ -422,13 +436,88 @@ class Monitor:
             self.kv_set("blocks:" + h, bc)
             self.add_event(ts, h, "block", "block count rose from %s to %d" % (prev, bc))
 
+    def chain_minutes(self):
+        try:
+            v = int(self.kv_get("chainmin") or 10)
+        except (TypeError, ValueError):
+            v = 10
+        return v if v in (5, 10, 30, 60) else 10
+
+    def solo_pool_targets(self):
+        out = []
+        with self.lock:
+            for h, m in self.miners.items():
+                if m["info"]:
+                    c = classify_pool(m["info"])
+                    if c["mode"] == "solo" and c["stats_kind"] == "public-pool" and c["address"]:
+                        out.append((h, c["address"], c["worker"]))
+        return out
+
+    def pool_block_count(self, c):
+        a = c.get("address")
+        found = self.chain["blocks"].get(a) if a else None
+        if not found:
+            return 0
+        with self.lock:
+            known = set()
+            for m in self.miners.values():
+                if m["info"]:
+                    mc = classify_pool(m["info"])
+                    if mc["address"] == a:
+                        known.add(mc["worker"] or "")
+        mine = c.get("worker") or ""
+        n = 0
+        for w in found.values():
+            if w == mine or w not in known:
+                n += 1
+        return n
+
+    def effective_block(self, info):
+        n = block_count(info.get("blockFound"))
+        if self.chain["blocks"]:
+            n = max(n, self.pool_block_count(classify_pool(info)))
+        return n
+
+    def chain_check(self):
+        targets = self.solo_pool_targets()
+        if not targets:
+            return
+        try:
+            blocks = fetch_pool_blocks()
+        except Exception:
+            self.chain["ok"] = False
+            self.chain["ts"] = int(time.time())
+            return
+        self.chain = {"blocks": blocks, "ts": int(time.time()), "ok": True}
+        ts = int(time.time())
+        for h, a, w in targets:
+            heights = blocks.get(a) or {}
+            key = "chainblocks:" + a
+            prev = self.kv_get(key)
+            n = len(heights)
+            if prev is None:
+                self.kv_set(key, n)
+                if n > 0:
+                    self.add_event(ts, h, "block", "public-pool.io lists %d block%s found by your address" % (n, "" if n == 1 else "s"))
+            elif n > int(prev):
+                self.kv_set(key, n)
+                self.add_event(ts, h, "block", "public-pool.io lists a new block found by your address")
+
+    def chain_loop(self):
+        while not self.stop.is_set():
+            try:
+                self.chain_check()
+            except Exception as e:
+                print("block check error: %s" % e, file=sys.stderr)
+            self.stop.wait(self.chain_minutes() * 60 if self.solo_pool_targets() else 60)
+
     def ack_block(self, h):
         with self.lock:
             m = self.miners.get(norm_host(h))
             info = m["info"] if m else None
         if not info:
             return False
-        self.kv_set("ack:" + norm_host(h), block_count(info.get("blockFound")))
+        self.kv_set("ack:" + norm_host(h), self.effective_block(info))
         return True
 
     def net_loop(self):
@@ -586,7 +675,7 @@ class Monitor:
                 c = classify_pool(info)
                 m["pool"] = c
                 m["block"] = {
-                    "count": block_count(info.get("blockFound")),
+                    "count": self.effective_block(info),
                     "acked": block_count(self.kv_get("ack:" + m["ip"])),
                     "reports": "blockFound" in info,
                 }
@@ -609,6 +698,7 @@ class Monitor:
         return {"now": int(time.time()), "interval": self.interval, "scan": scan, "miners": miners,
                 "network": network, "pools": list(groups.values()), "events": events, "offline": self.offline,
                 "wallet": {"saved": self.wallet_setting(), "expected": expected, "auto": auto},
+                "chain": {"active": bool(self.solo_pool_targets()), "minutes": self.chain_minutes(), "ts": self.chain["ts"], "ok": self.chain["ok"]},
                 "tuning": self.tuner.tuning_ips() if getattr(self, "tuner", None) else []}
 
     def history(self, rng):
@@ -1127,6 +1217,16 @@ def make_handler(mon, page):
                     return
                 mon.kv_set("wallet", a)
                 self.js({"ok": True})
+            elif u.path == "/api/chain":
+                try:
+                    mins = int(b.get("minutes"))
+                except (TypeError, ValueError):
+                    mins = 0
+                if mins not in (5, 10, 30, 60):
+                    self.js({"ok": False, "error": "choose 5, 10, 30 or 60 minutes"}, 400)
+                    return
+                mon.kv_set("chainmin", mins)
+                self.js({"ok": True})
             elif u.path == "/api/resolve":
                 err, plan = mon.tuner.resolve(str(b.get("host", "")), str(b.get("kind", "")), bool(b.get("apply")))
                 self.js({"ok": err is None, "error": err, "plan": plan}, 200 if err is None else 400)
@@ -1362,6 +1462,7 @@ html[data-theme=light] .icon .moon{display:none}
 .wbanner h2{margin:0 0 4px;font-size:16px;letter-spacing:.06em;color:var(--red)}
 .wbanner p{margin:3px 0;font-size:13.5px;word-break:break-all}
 .setf label{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px}
+.setf select{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:9px 10px;border-radius:10px;font-size:14px;outline:none}
 .setf input{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:9px 10px;border-radius:10px;font-size:14px;outline:none}
 .setf .note{font-size:13px;color:var(--dim);line-height:1.5;margin:8px 0}
 .setf .brow{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
@@ -2311,7 +2412,7 @@ function renderPoolBanner(){
 }
 function openSettings(){
   const w=S.wallet||{};
-  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div><label for="setHeat">Heat alarm temperature</label><input id="setHeat" type="range" min="55" max="80" step="1" value="'+heatLimit()+'"><p class="note" id="heatNote"></p><div class="brow"><button class="btn" id="heatTest">Play test</button><button class="btn" id="heatReset">Reset to default</button></div><label for="setNewIp">Add a miner by IP address</label><form id="setAddForm" class="brow" style="margin-top:0"><input id="setNewIp" placeholder="192.168.1.100" autocomplete="off" spellcheck="false" style="flex:1;width:auto"><button class="btn pri" type="submit">Add</button></form><label>Miners and layout</label><div class="brow" style="margin-top:0"><button class="btn" type="button" id="setScan">Scan network</button><button class="btn" type="button" id="setReset">Reset layout</button></div></div>';
+  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div><label for="setHeat">Heat alarm temperature</label><input id="setHeat" type="range" min="55" max="80" step="1" value="'+heatLimit()+'"><p class="note" id="heatNote"></p><div class="brow"><button class="btn" id="heatTest">Play test</button><button class="btn" id="heatReset">Reset to default</button></div><label for="setChain">Pool block check (solo on public-pool.io)</label><select id="setChain"><option value="5">Every 5 minutes</option><option value="10">Every 10 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option></select><p class="note" id="chainNote"></p><label for="setNewIp">Add a miner by IP address</label><form id="setAddForm" class="brow" style="margin-top:0"><input id="setNewIp" placeholder="192.168.1.100" autocomplete="off" spellcheck="false" style="flex:1;width:auto"><button class="btn pri" type="submit">Add</button></form><label>Miners and layout</label><div class="brow" style="margin-top:0"><button class="btn" type="button" id="setScan">Scan network</button><button class="btn" type="button" id="setReset">Reset layout</button></div></div>';
   heatNoteSync();
   setNote();
   $("#setModal").classList.add("on");document.body.style.overflow="hidden";
@@ -2320,11 +2421,19 @@ function openSettings(){
   $("#setClear").onclick=()=>{$("#setAddr").value="";saveWallet("")};
   $("#setHeat").oninput=e=>{store("heatC",e.target.value);heatNoteSync();renderHeat()};
   $("#heatTest").onclick=()=>{if(!playSiren())say("This browser could not play sound")};
+  chainSync();
+  $("#setChain").onchange=async e=>{try{await fetch("/api/chain",{method:"POST",body:JSON.stringify({minutes:+e.target.value})});if(S.chain)S.chain.minutes=+e.target.value;chainSync()}catch(x){say("could not reach the server")}};
   $("#setAddForm").onsubmit=async e=>{e.preventDefault();if(await addMiner($("#setNewIp").value.trim()))$("#setNewIp").value=""};
   $("#setScan").onclick=startScan;
   $("#setReset").onclick=()=>{resetLayout();say("Layout reset")};
   updateScanUi();
   $("#heatReset").onclick=()=>{store("heatC","70");$("#setHeat").value=70;heatNoteSync();renderHeat()};
+}
+function chainSync(){
+  const sel=$("#setChain"),n=$("#chainNote");if(!sel||!n)return;
+  const c=S.chain||{};sel.value=String(c.minutes||10);
+  if(!c.active){n.textContent="Not running. No miner is solo mining on public-pool.io right now.";return}
+  n.textContent=c.ts?"Last checked at "+clock(c.ts)+(c.ok===false?" (could not reach public-pool.io).":"."):"Checking now.";
 }
 function heatNoteSync(){
   const n=$("#heatNote");if(!n)return;const l=heatLimit();
@@ -2452,7 +2561,7 @@ $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal()})
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
 
 function apply(s){
-  if(s){S.miners=s.miners;S.scan=s.scan;S.interval=s.interval;S.network=s.network||{};S.pools=s.pools||[];S.events=s.events||[];S.offline=!!s.offline;S.tuning=s.tuning||[];S.wallet=s.wallet||{}}
+  if(s){S.miners=s.miners;S.scan=s.scan;S.interval=s.interval;S.network=s.network||{};S.chain=s.chain||{};S.pools=s.pools||[];S.events=s.events||[];S.offline=!!s.offline;S.tuning=s.tuning||[];S.wallet=s.wallet||{}}
   const has=S.miners.length>0;
   $("#main").style.display=has?"block":"none";$("#empty").classList.toggle("on",!has);
   if(!has){$("#emptyTxt").textContent=S.scan&&S.scan.scanning?"Scanning "+S.scan.subnet+" ("+S.scan.done+" of "+S.scan.total+" addresses checked)":""+(S.scan&&S.scan.last?"Scanned "+S.scan.subnet+" from "+S.scan.local_ip+" and no Bitaxe or AxeOS miner answered. If your miners are on another network, or a VPN is on, add one by IP address above.":"Scanning your network for Bitaxe and AxeOS miners")}
