@@ -264,6 +264,23 @@ def block_count(v):
         return 0
 
 
+def parse_diff(v):
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    m = re.match(r"^\s*([\d.,]+)\s*([KMGTPE]?)\s*$", str(v), re.I)
+    if not m:
+        return None
+    try:
+        n = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    return n * 1000.0 ** {"": 0, "K": 1, "M": 2, "G": 3, "T": 4, "P": 5, "E": 6}[m.group(2).upper()]
+
+
 def num(d, k):
     try:
         return float(d.get(k))
@@ -427,10 +444,30 @@ class Monitor:
             self.db.execute("INSERT INTO events VALUES (?, ?, ?, ?)", (ts, ip, kind, detail))
             self.db.commit()
 
+    def block_plausible(self, info):
+        bd = parse_diff(info.get("bestDiff"))
+        try:
+            nd = float(info.get("networkDifficulty"))
+        except (TypeError, ValueError):
+            nd = 0.0
+        if not nd:
+            try:
+                nd = float((self.network or {}).get("difficulty") or 0)
+            except (TypeError, ValueError):
+                nd = 0.0
+        if bd is None or not nd:
+            return True
+        return bd >= nd * 0.99
+
     def track_block(self, h, d, ts):
         if "blockFound" not in d:
             return
         bc = block_count(d.get("blockFound"))
+        if bc > 0 and not self.block_plausible(d):
+            prev = self.kv_get("blocks:" + h)
+            if prev is None or bc > int(prev):
+                self.kv_set("blocks:" + h, bc)
+            return
         prev = self.kv_get("blocks:" + h)
         if prev is None:
             self.kv_set("blocks:" + h, bc)
@@ -579,6 +616,8 @@ class Monitor:
 
     def effective_block(self, info):
         n = block_count(info.get("blockFound"))
+        if n and not self.block_plausible(info):
+            n = 0
         if self.chain["blocks"]:
             n = max(n, self.pool_block_count(classify_pool(info)))
         return n
@@ -2328,7 +2367,7 @@ function trashLabel(id){
   if(t==="box")return[BOX_NAMES[k]||k,"Rewards box"];
   return[PANEL_NAMES[k]||k,"Panel"];
 }
-const MCOLS=[["st","",0,""],["name","Miner","name","l"],["ip","IP","ip","l"],["mode","Mode",0,"l"],["hash","TH/s","hash",""],["temp","ASIC","temp",""],["vr","VRM",0,""],["power","Power","power",""],["eff","J/TH","eff",""],["clk","MHz / mV",0,""],["err","Err %",0,""],["fan","Fan",0,""],["shares","Shares",0,""],["best","Best diff",0,""],["up","Uptime",0,""],["x","",0,""]];
+const MCOLS=[["st","",0,""],["name","Miner","name","l"],["ip","IP","ip","l"],["mode","Mode",0,"l"],["hash","TH/s","hash",""],["temp","Temp","temp",""],["vr","VRM",0,""],["power","Power","power",""],["eff","J/TH","eff",""],["clk","MHz / mV",0,""],["err","Err %",0,""],["fan","Fan",0,""],["shares","Shares",0,""],["best","Best diff",0,""],["up","Uptime",0,""],["x","",0,""]];
 function swapHint(m){
   const a=m.alt,p=m.pool;
   if(!a||!a.host)return"No alternate pool is configured on this miner";
