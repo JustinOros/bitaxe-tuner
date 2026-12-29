@@ -25,6 +25,11 @@ INFO_KEYS = (
     "fallbackStratumURL", "fallbackStratumPort", "stratumProtocol", "responseTime", "blockFound", "blockHeight", "networkDifficulty", "coinbaseOutputs",
 )
 
+UTILITIES = {
+    "tep": ("Tucson Electric Power", 0.15),
+    "ssvec": ("Sulphur Springs Valley Electric Cooperative", 0.115),
+}
+
 COLUMNS = ("hash", "temp", "vr", "power", "volt", "freq", "core", "err", "rssi", "fan", "acc", "rej")
 
 SCHEMA = (
@@ -578,6 +583,23 @@ class Monitor:
             if new != raw:
                 self.kv_set("autostate:" + ip, new)
 
+    def utility_info(self):
+        uid = self.kv_get("utility") or "none"
+        rate = None
+        name = ""
+        if uid in UTILITIES:
+            name, rate = UTILITIES[uid]
+        elif uid == "custom":
+            name = "Custom"
+            try:
+                r = float(self.kv_get("rate") or 0)
+            except (TypeError, ValueError):
+                r = 0.0
+            rate = r if r > 0 else None
+        else:
+            uid = "none"
+        return {"id": uid, "name": name, "rate": rate, "custom": self.kv_get("rate") or ""}
+
     def chain_minutes(self):
         try:
             v = int(self.kv_get("chainmin") or 10)
@@ -775,7 +797,12 @@ class Monitor:
                     m["fails"] = 0
                     m["online"] = True
                     m["last_seen"] = ts
-                    m["info"] = {k: d.get(k) for k in INFO_KEYS if k in d}
+                    info = {k: d.get(k) for k in INFO_KEYS if k in d}
+                    if info.get("isUsingFallbackStratum"):
+                        for a, b in (("stratumURL", "fallbackStratumURL"), ("stratumPort", "fallbackStratumPort"), ("stratumUser", "fallbackStratumUser")):
+                            info[a], info[b] = info.get(b), info.get(a)
+                        info["isUsingFallbackStratum"] = False
+                    m["info"] = info
                     rows.append(sample_row(ts, h, d))
                     fresh.append((h, d))
         for h, d in fresh:
@@ -850,6 +877,7 @@ class Monitor:
                 "network": network, "pools": list(groups.values()), "events": events, "offline": self.offline,
                 "wallet": {"saved": self.wallet_setting(), "expected": expected, "auto": auto},
                 "autotune": self.auto_state(miners),
+                "utility": self.utility_info(),
                 "chain": {"active": bool(self.solo_pool_targets()), "minutes": self.chain_minutes(), "ts": self.chain["ts"], "ok": self.chain["ok"]},
                 "tuning": self.tuner.tuning_ips() if getattr(self, "tuner", None) else []}
 
@@ -1099,18 +1127,21 @@ class TunerMgr:
         d = fetch(ip, 6.0)
         if d is None:
             return "the miner did not answer", None
-        if d.get("isUsingFallbackStratum"):
-            return "the miner is on its fallback pool right now, fix that first", None
+        onfb = bool(d.get("isUsingFallbackStratum"))
         cur = classify_pool(d)
         fb = classify_pool({"stratumURL": d.get("fallbackStratumURL"), "stratumPort": d.get("fallbackStratumPort"),
                             "stratumUser": d.get("fallbackStratumUser")})
+        if onfb:
+            cur, fb = fb, cur
         if not fb["host"]:
             return "this miner has no alternate pool configured", None
         if cur["mode"] == fb["mode"] and cur["mode"] != "unknown":
             return "its alternate pool is also %s, so there is nothing to switch to" % cur["mode"].upper(), None
         body = {}
         pi, si = d.get("primaryPoolIndex"), d.get("secondaryPoolIndex")
-        if isinstance(pi, int) and isinstance(si, int) and not isinstance(pi, bool) and not isinstance(si, bool) and pi >= 0 and si >= 0 and pi != si:
+        if onfb:
+            pass
+        elif isinstance(pi, int) and isinstance(si, int) and not isinstance(pi, bool) and not isinstance(si, bool) and pi >= 0 and si >= 0 and pi != si:
             body = {"primaryPoolIndex": si, "secondaryPoolIndex": pi}
         else:
             for k in list(d.keys()):
@@ -1151,7 +1182,8 @@ class TunerMgr:
         def work():
             ok, msg = False, ""
             try:
-                call("/api/system", "PATCH", body)
+                if body:
+                    call("/api/system", "PATCH", body)
                 time.sleep(1)
                 try:
                     call("/api/system/restart", "POST", {})
@@ -1485,6 +1517,22 @@ def make_handler(mon, page):
             elif u.path == "/api/autotune":
                 mon.kv_set("autotune", "1" if b.get("on") else "0")
                 self.js({"ok": True})
+            elif u.path == "/api/utility":
+                uid = str(b.get("id", ""))
+                if uid not in ("none", "tep", "ssvec", "custom"):
+                    self.js({"ok": False, "error": "unknown utility"}, 400)
+                    return
+                if "rate" in b:
+                    try:
+                        r = float(b.get("rate"))
+                    except (TypeError, ValueError):
+                        r = 0.0
+                    if not (0 <= r <= 5):
+                        self.js({"ok": False, "error": "enter a rate in dollars per kWh, like 0.14"}, 400)
+                        return
+                    mon.kv_set("rate", r if r > 0 else "")
+                mon.kv_set("utility", uid)
+                self.js({"ok": True, "utility": mon.utility_info()})
             elif u.path == "/api/chain":
                 try:
                     mins = int(b.get("minutes"))
@@ -2232,7 +2280,8 @@ function updateKpis(){
   const blocks=S.miners.reduce((a,m)=>a+(m.block?m.block.count:0),0);const reporting=S.miners.some(m=>m.block&&m.block.reports);
   const hot=on.reduce((a,m)=>Math.max(a,Number(m.info.temp)||0),0);
   kset("hash",hash,v=>v.toFixed(2),"TH/s",on.length?"expected "+(on.reduce((a,m)=>a+(Number(m.info.expectedHashrate)||0),0)/1000).toFixed(2)+" TH/s":"");
-  kset("power",pw,v=>v.toFixed(1),"W",fmtN(pw*730/1000,1)+" kWh per month");
+  const kwh=pw*730/1000,ur=S.util&&S.util.rate;
+  kset("power",pw,v=>v.toFixed(1),"W",fmtN(kwh,1)+" kWh per month"+(ur?" (-$"+(kwh*ur).toFixed(2)+")":""));
   kset("eff",hash>0?pw/hash:null,v=>v.toFixed(2),"J/TH","lower is better");
   kset("online",on.length+" / "+S.miners.length,0,"",S.miners.length-on.length?plural(S.miners.length-on.length,"miner")+" offline":"all responding");
   kset("shares",acc,v=>fmtN(v),"",rej?fmtN(rej)+" rejected ("+(rej/(acc+rej)*100).toFixed(2)+"%)":"none rejected");
@@ -2813,7 +2862,7 @@ function renderPoolBanner(){
 }
 function openSettings(){
   const w=S.wallet||{};
-  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div><label for="setHeat">Heat alarm temperature</label><input id="setHeat" type="range" min="55" max="80" step="1" value="'+heatLimit()+'"><p class="note" id="heatNote"></p><div class="brow"><button class="btn" id="heatTest">Play test</button><button class="btn" id="heatReset">Reset to default</button></div><label for="autoBtn">Autotune</label><div class="brow" style="margin-top:0"><button class="btn" type="button" id="autoBtn">On</button></div><p class="note" id="autoNote"></p><div id="autoList"></div><label for="setChain">Pool block check (solo on public-pool.io)</label><select id="setChain"><option value="5">Every 5 minutes</option><option value="10">Every 10 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option></select><p class="note" id="chainNote"></p><label for="setNewIp">Add a miner by IP address</label><form id="setAddForm" class="brow" style="margin-top:0"><input id="setNewIp" placeholder="192.168.1.100" autocomplete="off" spellcheck="false" style="flex:1;width:auto"><button class="btn pri" type="submit">Add</button></form><label>Miners and layout</label><div class="brow" style="margin-top:0"><button class="btn" type="button" id="setScan">Scan network</button><button class="btn" type="button" id="setReset">Reset layout</button></div></div>';
+  $("#setSheet").innerHTML='<div class="sh"><h3>Settings</h3><div class="sp"></div><button class="btn" id="setClose">Close</button></div><div class="setf"><label for="setAddr">Payout wallet address</label><input id="setAddr" autocomplete="off" spellcheck="false" placeholder="bc1q..." value="'+esc(w.saved||"")+'"><p class="note" id="setNote"></p><div class="brow"><button class="btn pri" id="setSave">Save</button><button class="btn" id="setClear">Clear</button></div><label for="setHeat">Heat alarm temperature</label><input id="setHeat" type="range" min="55" max="80" step="1" value="'+heatLimit()+'"><p class="note" id="heatNote"></p><div class="brow"><button class="btn" id="heatTest">Play test</button><button class="btn" id="heatReset">Reset to default</button></div><label for="autoBtn">Autotune</label><div class="brow" style="margin-top:0"><button class="btn" type="button" id="autoBtn">On</button></div><p class="note" id="autoNote"></p><div id="autoList"></div><label for="setChain">Pool block check (solo on public-pool.io)</label><select id="setChain"><option value="5">Every 5 minutes</option><option value="10">Every 10 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option></select><p class="note" id="chainNote"></p><label for="setUtil">Electric utility</label><select id="setUtil"><option value="none">None (default)</option><option value="tep">Tucson Electric Power</option><option value="ssvec">Sulphur Springs Valley Electric Cooperative</option><option value="custom">Custom</option></select><input id="setRate" type="number" min="0" max="5" step="0.001" placeholder="Cost per kWh in dollars, like 0.14" style="display:none;margin-top:8px"><p class="note" id="utilNote"></p><label for="setNewIp">Add a miner by IP address</label><form id="setAddForm" class="brow" style="margin-top:0"><input id="setNewIp" placeholder="192.168.1.100" autocomplete="off" spellcheck="false" style="flex:1;width:auto"><button class="btn pri" type="submit">Add</button></form><label>Miners and layout</label><div class="brow" style="margin-top:0"><button class="btn" type="button" id="setScan">Scan network</button><button class="btn" type="button" id="setReset">Reset layout</button></div></div>';
   heatNoteSync();
   setNote();
   $("#setModal").classList.add("on");document.body.style.overflow="hidden";
@@ -2825,6 +2874,9 @@ function openSettings(){
   autoSync();
   $("#autoBtn").onclick=toggleAuto;
   chainSync();
+  utilSync();
+  $("#setUtil").onchange=async e=>{const id=e.target.value;try{const r=await fetch("/api/utility",{method:"POST",body:JSON.stringify({id})});const j=await r.json();S.util=j.utility||S.util;utilSync();updateKpis()}catch(x){say("could not reach the server")}};
+  $("#setRate").onchange=async e=>{try{const r=await fetch("/api/utility",{method:"POST",body:JSON.stringify({id:"custom",rate:e.target.value})});const j=await r.json();if(!j.ok){say(j.error||"could not save the rate");return}S.util=j.utility||S.util;utilSync();updateKpis()}catch(x){say("could not reach the server")}};
   $("#setChain").onchange=async e=>{try{await fetch("/api/chain",{method:"POST",body:JSON.stringify({minutes:+e.target.value})});if(S.chain)S.chain.minutes=+e.target.value;chainSync()}catch(x){say("could not reach the server")}};
   $("#setAddForm").onsubmit=async e=>{e.preventDefault();if(await addMiner($("#setNewIp").value.trim()))$("#setNewIp").value=""};
   $("#setScan").onclick=startScan;
@@ -2867,6 +2919,15 @@ function autoEvents(){
   const last=Number(raw);
   ev.filter(e=>e.ts>last).sort((a,b)=>a.ts-b.ts).forEach(e=>{const t=autoText(e);if(t)notify(e.kind==="swap"?"Pool switch":"Autotune",t)});
   if(mx>last)store("autoTs",String(mx));
+}
+function utilSync(){
+  const sel=$("#setUtil"),inp=$("#setRate"),n=$("#utilNote");if(!sel||!inp||!n)return;
+  const u=S.util||{},id=u.id||"none";sel.value=id;
+  inp.style.display=id==="custom"?"":"none";
+  if(id==="custom"&&document.activeElement!==inp)inp.value=u.custom||"";
+  if(id==="none")n.textContent="No electricity cost is shown on the dashboard.";
+  else if(id==="custom")n.textContent=u.rate?"Using $"+Number(u.rate).toFixed(3)+" per kWh.":"Enter your cost per kWh to show electricity costs.";
+  else n.textContent="Using about $"+Number(u.rate).toFixed(3)+" per kWh, an approximate energy charge for "+u.name+". It leaves out fixed monthly fees and taxes. Use Custom for your exact rate."
 }
 function chainSync(){
   const sel=$("#setChain"),n=$("#chainNote");if(!sel||!n)return;
@@ -3051,7 +3112,7 @@ $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal()})
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
 
 function apply(s){
-  if(s){S.miners=s.miners;S.scan=s.scan;S.interval=s.interval;S.network=s.network||{};S.chain=s.chain||{};S.auto=s.autotune||{};S.pools=s.pools||[];S.events=s.events||[];S.offline=!!s.offline;S.tuning=s.tuning||[];S.wallet=s.wallet||{}}
+  if(s){S.miners=s.miners;S.scan=s.scan;S.interval=s.interval;S.network=s.network||{};S.chain=s.chain||{};S.util=s.utility||{};S.auto=s.autotune||{};S.pools=s.pools||[];S.events=s.events||[];S.offline=!!s.offline;S.tuning=s.tuning||[];S.wallet=s.wallet||{}}
   const has=S.miners.length>0;
   $("#main").style.display=has?"block":"none";$("#empty").classList.toggle("on",!has);
   if(!has){$("#emptyTxt").textContent=S.scan&&S.scan.scanning?"Scanning "+S.scan.subnet+" ("+S.scan.done+" of "+S.scan.total+" addresses checked)":""+(S.scan&&S.scan.last?"Scanned "+S.scan.subnet+" from "+S.scan.local_ip+" and no Bitaxe or AxeOS miner answered. If your miners are on another network, or a VPN is on, add one by IP address in Settings.":"Scanning your network for Bitaxe and AxeOS miners")}
