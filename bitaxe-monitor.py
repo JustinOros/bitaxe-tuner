@@ -1158,9 +1158,12 @@ class TunerMgr:
                 except Exception:
                     pass
                 time.sleep(15)
-                end = time.time() + 150
+                t0 = time.time()
+                end = t0 + 240
                 seen = None
                 extra = ""
+                stuck = False
+                retried = False
                 while time.time() < end:
                     d = fetch(ip, 4.0)
                     if d is not None:
@@ -1169,11 +1172,26 @@ class TunerMgr:
                         fc = classify_pool({"stratumURL": d.get("fallbackStratumURL"), "stratumPort": d.get("fallbackStratumPort")})
                         extra = " (its other pool is %s%s, firmware %s)" % (fc["host"] or "empty", ":%d" % fc["port"] if fc["port"] else "", d.get("version") or "unknown")
                         if c["host"] == wh and (not wp or c["port"] == wp):
-                            ok = True
-                            break
+                            if not d.get("isUsingFallbackStratum"):
+                                ok = True
+                                break
+                            stuck = True
+                            if not retried and time.time() - t0 > 40:
+                                retried = True
+                                try:
+                                    call("/api/system/restart", "POST", {})
+                                except Exception:
+                                    pass
+                                time.sleep(25)
+                                continue
                     time.sleep(5)
                 if not ok:
-                    msg = "the miner did not come back" if seen is None else "the miner still reports %s, expected %s%s%s" % (seen, wh, ":%d" % wp if wp else "", extra)
+                    if seen is None:
+                        msg = "the miner did not come back"
+                    elif stuck:
+                        msg = "the miner could not connect to %s%s and went back to its fallback pool%s" % (wh, ":%d" % wp if wp else "", extra)
+                    else:
+                        msg = "the miner still reports %s, expected %s%s%s" % (seen, wh, ":%d" % wp if wp else "", extra)
             except Exception as e:
                 msg = "could not switch: %s" % e
             st.update(status="done" if ok else "failed", msg="Switched pool" if ok else msg, ts=time.time())
