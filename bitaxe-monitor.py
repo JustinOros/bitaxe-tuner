@@ -2994,7 +2994,7 @@ function renderStrip(){
   const el=$("#cstrip");if(!el)return;
   const net=S.network||{},on=S.miners.filter(m=>m.online&&m.info),pools=S.pools||[];
   const hs=m=>(Number(m.info.hashRate)||0)*1e9;
-  const allH=on.reduce((a,m)=>a+hs(m),0),soloH=on.filter(m=>m.pool&&m.pool.mode==="solo").reduce((a,m)=>a+hs(m),0);
+  const allH=on.reduce((a,m)=>a+hs(m),0),soloH=on.filter(m=>m.pool&&m.pool.mode==="solo").reduce((a,m)=>a+hs(m),0),poolH=on.filter(m=>m.pool&&m.pool.mode==="pool").reduce((a,m)=>a+hs(m),0);
   const reward=net.reward_sats||312500000,netH=net.hashrate;
   const T=[];
   const tile=(l,v,sub,cls)=>'<div class="kpi"><div class="l">'+l+'</div><div class="v'+(cls?" "+cls:"")+'">'+v+'</div><div class="s">'+sub+"</div></div>";
@@ -3024,8 +3024,8 @@ function renderStrip(){
     const bad=pcs.filter(m=>m.pool_check.alert);
     T.push(bad.length?tile("Pool check",esc(bad.map(m=>nameOf(m.ip)).join(", ")),"pool sees much less than reported","warn"):tile("Pool check","All "+pcs.length+" match","pool sees what miners report","ok"));
   }
-  if(g&&g.mode==="pool"&&netH&&allH>0){
-    const fee=poolFee(),after=allH/netH*144*reward*(1-fee/100);
+  if(poolH>0&&netH){
+    const fee=poolFee(),after=poolH/netH*144*reward*(1-fee/100);
     T.push(tile("Pool estimate",(net.usd?"$"+esc(usdFmt(after*30.44/1e8*net.usd)):esc((after*30.44/1e8).toFixed(6))+"<small> BTC</small>"),"per month after a "+esc(String(fee))+"% fee"));
   }
   el.style.setProperty("--cn",String(Math.max(1,T.length)));
