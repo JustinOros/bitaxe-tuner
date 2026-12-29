@@ -815,6 +815,10 @@ class Monitor:
             info = m["info"]
             m["wallet_mismatch"] = self.wallet_mismatch(info, expected) if m["online"] else []
             m["pool_check"] = self.pool_checks.get(m["ip"])
+            try:
+                m["swap_recent"] = time.time() - float(self.kv_get("swapat:" + m["ip"]) or 0) < 900
+            except (TypeError, ValueError):
+                m["swap_recent"] = False
             if info:
                 c = classify_pool(info)
                 m["pool"] = c
@@ -1133,6 +1137,7 @@ class TunerMgr:
         if not go:
             return None, pub
         st = {"status": "applying", "goal": "swap", "msg": "Switching pool", "ts": time.time()}
+        self.mon.kv_set("swapat:" + ip, int(time.time()))
         self.applies[ip] = st
         body, name = plan["body"], plan["name"]
         wh, wp = plan["want_host"], plan["want_port"]
@@ -1173,6 +1178,7 @@ class TunerMgr:
                 msg = "could not switch: %s" % e
             st.update(status="done" if ok else "failed", msg="Switched pool" if ok else msg, ts=time.time())
             detail = ("ok|%s|%s|%s" % (plan["from"], plan["to"], wh)) if ok else ("fail|%s" % msg)
+            self.mon.kv_set("swapat:" + ip, int(time.time()))
             self.mon.add_event(int(time.time()), ip, "swap", detail)
 
         threading.Thread(target=work, daemon=True).start()
@@ -2389,7 +2395,7 @@ function minerState(m){
   if(!m.online)return["bad",m.info?"Offline":"No answer"];
   if((S.tuning||[]).includes(m.ip))return["warn","Tuning"];
   if(m.block&&m.block.count>0)return["ok","Block found"];
-  if(i.isUsingFallbackStratum)return["warn","Fallback pool"];
+  if(i.isUsingFallbackStratum&&!m.swap_recent)return["warn","Fallback pool"];
   if(Number(i.errorPercentage)>1.5||Number(i.temp)>=68)return["warn","Needs attention"];
   return["ok","Mining"];
 }
@@ -2587,7 +2593,7 @@ function updateCard(m){
   const pill=q("pill");
   if(!m.online){pill.textContent=m.info?"OFFLINE":"NO ANSWER";pill.className="pill bad"}
   else if(m.block&&m.block.count>0){pill.textContent="BLOCK FOUND";pill.className="pill solo"}
-  else if(i.isUsingFallbackStratum){pill.textContent="FALLBACK POOL";pill.className="pill warn"}
+  else if(i.isUsingFallbackStratum&&!m.swap_recent){pill.textContent="FALLBACK POOL";pill.className="pill warn"}
   else if(Number(i.errorPercentage)>1.5||Number(i.temp)>=68){pill.textContent="ATTENTION";pill.className="pill warn"}
   else{pill.textContent="MINING";pill.className="pill ok"}
   if((S.tuning||[]).includes(m.ip)){pill.textContent="TUNING";pill.className="pill warn"}
@@ -2712,7 +2718,7 @@ function playBlip(){
 }
 function attentionReasons(m){
   const i=m.info||{},r=[];
-  if(i.isUsingFallbackStratum)r.push(["fallback","using the fallback pool"]);
+  if(i.isUsingFallbackStratum&&!m.swap_recent)r.push(["fallback","using the fallback pool"]);
   const e=Number(i.errorPercentage);
   if(isFinite(e)&&e>1.5)r.push(["errors","error rate "+e.toFixed(2)+"%"]);
   const t=Number(i.temp);
