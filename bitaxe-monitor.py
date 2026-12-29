@@ -3026,7 +3026,10 @@ function renderStrip(){
   }
   if(poolH>0&&netH){
     const fee=poolFee(),after=poolH/netH*144*reward*(1-fee/100);
-    T.push(tile("Pool estimate",(net.usd?"$"+esc(usdFmt(after*30.44/1e8*net.usd)):esc((after*30.44/1e8).toFixed(6))+"<small> BTC</small>"),"per month after a "+esc(String(fee))+"% fee"));
+    let psub="per month after a "+esc(String(fee))+"% fee";
+    const ur=S.util&&S.util.rate;
+    if(ur&&net.usd){const poolW=on.filter(m=>m.pool&&m.pool.mode==="pool").reduce((x,m)=>x+(Number(m.info.power)||0),0),net$=after*30.44/1e8*net.usd-poolW*730/1000*ur;psub+=" ("+(net$<0?"-":"")+"$"+Math.abs(net$).toFixed(2)+" after electricity)"}
+    T.push(tile("Pool estimate",(net.usd?"$"+esc(usdFmt(after*30.44/1e8*net.usd)):esc((after*30.44/1e8).toFixed(6))+"<small> BTC</small>"),psub));
   }
   el.style.setProperty("--cn",String(Math.max(1,T.length)));
   el.innerHTML=T.join("");
