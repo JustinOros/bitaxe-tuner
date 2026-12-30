@@ -2802,7 +2802,18 @@ function renderAttention(){
     else if(!m.online){S.down[m.ip]=(S.down[m.ip]||0)+1;if(S.down[m.ip]>=3)reasons=[["down",m.info?"offline":"not answering"]]}
     else{S.down[m.ip]=0;reasons=attentionReasons(m)}
     const key=reasons.map(x=>x[0]).join("|"),prev=S.attn[m.ip]||"";
-    if(!reasons.length){delete S.attn[m.ip];return}
+    if(!reasons.length){
+      if(S.attn[m.ip]){
+        S.clr=S.clr||{};
+        if(!S.clr[m.ip])S.clr[m.ip]=Date.now();
+        if(Date.now()-S.clr[m.ip]>=600000){
+          delete S.attn[m.ip];delete S.clr[m.ip];
+          let ch=false;S.notes.forEach(n=>{if(n.act&&n.act.ip===m.ip&&!n.done){n.done="Back to normal";ch=true}});
+          if(ch){notesSave();if($("#notePop").classList.contains("on"))notesRender()}
+        }
+      }
+      return}
+    if(S.clr)delete S.clr[m.ip];
     if(key!==prev){S.attn[m.ip]=key;fresh.push({text:nameOf(m.ip)+" needs attention! ("+reasons.map(x=>x[1]).join(", ")+")",ip:m.ip,kinds:reasons.map(x=>x[0]).filter(k=>k==="errors"||k==="temp"||k==="fallback")})}
   });
   if(fresh.length){fresh.forEach(x=>notify("Miner needs attention",x.text,x.kinds.length?{ip:x.ip,kinds:x.kinds}:null));if(soundOn())playBlip()}
@@ -3193,7 +3204,7 @@ async function resolveNote(i,k){
     let j=await r.json();
     if(!j.ok){say(j.error||"could not resolve");return}
     const pl=j.plan;
-    if(pl.stale){n.done="Nothing to do: "+pl.text;notesSave();notesRender();return}
+    if(pl.stale){S.notes.splice(i,1);notesSave();badgeSync();notesRender();say("Resolved. "+pl.text);return}
     if(!confirm(pl.text+"\n\nApply this change?"))return;
     r=await fetch("/api/resolve",{method:"POST",body:JSON.stringify({host:n.act.ip,kind:k,apply:true})});
     j=await r.json();
