@@ -548,7 +548,10 @@ class Monitor:
                 e = None
             t["hot"] = (t["hot"] or now) if temp >= 68 else None
             t["cool"] = (t["cool"] or now) if temp < 60 else None
-            t["err"] = (t["err"] or now) if (e is not None and e > 1.5) else None
+            if e is not None and e > 1.5:
+                t["err"] = t["err"] or now
+            elif e is None or e < 1.0:
+                t["err"] = None
             action = None
             if now - t["change"] >= 180:
                 floor = max(400, int(prof[0]) - 150)
@@ -558,7 +561,7 @@ class Monitor:
                         action = ("cool", f - 25, v)
                     elif now - t["note"] > 1800:
                         action = ("limit", f, v)
-                elif t["err"] and now - t["err"] >= 300 and temp < 66:
+                elif t["err"] and now - t["err"] >= 120 and temp < 66:
                     if v + 20 <= 1250:
                         action = ("volt", f, v + 20)
                     elif f - 25 >= floor:
@@ -2800,7 +2803,7 @@ function renderAttention(){
     let reasons=[];
     if(tuning){S.down[m.ip]=0}
     else if(!m.online){S.down[m.ip]=(S.down[m.ip]||0)+1;if(S.down[m.ip]>=3)reasons=[["down",m.info?"offline":"not answering"]]}
-    else{S.down[m.ip]=0;reasons=attentionReasons(m)}
+    else{S.down[m.ip]=0;reasons=attentionReasons(m);if(S.auto&&S.auto.on&&String((m.info||{}).ASICModel)==="BM1370")reasons=reasons.filter(x=>x[0]!=="errors"&&x[0]!=="temp")}
     const key=reasons.map(x=>x[0]).join("|"),prev=S.attn[m.ip]||"";
     if(!reasons.length){
       if(S.attn[m.ip]){
